@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, realpathSync, writeFileSync, mkdirSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,8 +12,26 @@ export const FIXTURE = join(PLUGIN_ROOT, 'tests', 'fixtures', 'fe-app');
 // tests never run the real CLI. It logs each call to <base>/pilothify-calls.jsonl.
 export const STUB_BIN = join(PLUGIN_ROOT, 'tests', 'fixtures', 'bin');
 
+const made = [];
+process.on('exit', () => {
+  for (const dir of made) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // A test that leaves a directory read-only or unreadable keeps its temp directory behind.
+    }
+  }
+});
+
+// node:test runs each test file in its own process, so these go when that file's tests end.
+export function tempDir(prefix) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  made.push(dir);
+  return dir;
+}
+
 export function sandbox(extraEnv = {}) {
-  const base = realpathSync(mkdtempSync(join(tmpdir(), 'fe-delivery-test-')));
+  const base = tempDir('fe-delivery-test-');
   const home = join(base, 'home');
   const repo = join(base, 'repo');
   cpSync(FIXTURE, repo, { recursive: true });

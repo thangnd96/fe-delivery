@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { blastRadius } from '../../scripts/lib/graph.mjs';
+import { tempDir } from '../helpers.mjs';
 
 function graph() {
   const n = (id, file) => ({ id, source_file: file });
@@ -27,7 +27,7 @@ function graph() {
 }
 
 function root() {
-  const r = mkdtempSync(join(tmpdir(), 'fe-graph-'));
+  const r = tempDir('fe-graph-');
   mkdirSync(join(r, 'packages/ui'), { recursive: true });
   mkdirSync(join(r, 'apps/web'), { recursive: true });
   writeFileSync(join(r, 'packages/ui/package.json'), '{}');

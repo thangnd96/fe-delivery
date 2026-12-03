@@ -7,7 +7,7 @@ import {
   addedComments, commentHits, commentSyntax, contextHits, contextReasons, extractComments, freshView, isDirective,
 } from '../../scripts/lib/comments.mjs';
 import {
-  PLUGIN_ROOT, approve, classify, denied, editPost, fe, featureArtifacts, feViaBash, hook, reason, sandbox, setProfile, startRun, write,
+  PLUGIN_ROOT, approve, classify, denied, editPost, fe, featureArtifacts, feViaBash, hook, reason, sandbox, setProfile, startRun, waitFor, write,
 } from '../helpers.mjs';
 
 const KEYS = ['PROJ'];
@@ -573,7 +573,7 @@ test('G11 keeps advising when fe-delivery is installed but the profile is missin
   assert.match(advice(edit(sb, CARD, ANCHOR, `// Workaround for Safari\n${ANCHOR}`)), /\[G11\]/);
 });
 
-test('G11 messages list every flagged comment; Bash outside a run is not checked for comments, even at block', () => {
+test('G11 messages list every flagged comment; Bash outside a run is not checked for comments, even at block', async () => {
   const sb = sandbox();
   const many = Array.from({ length: 23 }, (_, i) => `// TODO item ${i}\nexport const v${i} = ${i};`).join('\n');
   const out = advice(hook(sb, 'pre-tool-use', { tool_name: 'Write', tool_input: { file_path: join(sb.repo, 'src/lib/many.ts'), content: `${many}\n` } }));
@@ -589,6 +589,7 @@ test('G11 messages list every flagged comment; Bash outside a run is not checked
   const post = hook(sbb, 'post-tool-use', { tool_name: 'Bash', tool_input: { command }, tool_use_id: 'g1', tool_response: { stdout: '' } });
   assert.notEqual(post?.decision, 'block');
   assert.match(advice(post), /refreshing in the background/);
+  assert.ok(await waitFor(() => existsSync(join(sbb.repo, 'pilothify-out', 'fe-refresh.log'))), 'the background refresh finished before the sandbox is removed');
 });
 
 test('G8 and G11 settings: the user\'s uncommitted edits, curly quotes, and a missing profile with block committed', () => {

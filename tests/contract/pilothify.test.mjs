@@ -2,13 +2,12 @@
 // Skips when pilothify is not installed.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { cpSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { blastRadius } from '../../scripts/lib/graph.mjs';
 import { compare } from '../../scripts/lib/semver.mjs';
-import { FIXTURE, PLUGIN_ROOT } from '../helpers.mjs';
+import { FIXTURE, PLUGIN_ROOT, tempDir } from '../helpers.mjs';
 
 const compat = JSON.parse(readFileSync(join(PLUGIN_ROOT, 'compat', 'speckit.json'), 'utf8'));
 const probe = spawnSync('pilothify', ['--version'], { encoding: 'utf8' });
@@ -16,7 +15,7 @@ const available = !probe.error && probe.status === 0;
 const env = { ...process.env, PILOTHIFY_BACKEND: 'none' };
 
 function fixtureRepo() {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'fe-pilothify-')));
+  const dir = tempDir('fe-pilothify-');
   cpSync(FIXTURE, dir, { recursive: true });
   const g = (...a) => execFileSync('git', a, { cwd: dir, stdio: 'ignore' });
   g('init', '-q', '-b', 'main');
@@ -101,7 +100,7 @@ test('pilothify contracts P9–P11: update --full, hooks without merge driver, c
 
 test('P12: through fe, a component added during a run is in the graph pilothify affected reads', { skip: skipLifecycle }, () => {
   const dir = fixtureRepo();
-  const home = realpathSync(mkdtempSync(join(tmpdir(), 'fe-home-')));
+  const home = tempDir('fe-home-');
   const feEnv = { ...process.env, FE_DELIVERY_HOME: home, CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT, FE_DELIVERY_NO_REFRESH: '1' };
   const fe = (...a) => spawnSync(process.execPath, [join(PLUGIN_ROOT, 'scripts', 'fe.mjs'), ...a], { cwd: dir, env: feEnv, encoding: 'utf8' });
   const ensure = fe('graph', 'ensure');

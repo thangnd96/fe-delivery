@@ -1,18 +1,17 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { test } from 'node:test';
-import { FE, FIXTURE, PLUGIN_ROOT } from '../helpers.mjs';
+import { FE, FIXTURE, PLUGIN_ROOT, tempDir } from '../helpers.mjs';
 
 const PROFILE = readFileSync(join(FIXTURE, '.fe-delivery', 'profile.json'), 'utf8');
 
 // A consumer repository before fe-delivery: its own settings (4-space indent, own rules,
 // sandbox deliberately off), a CLAUDE.md without trailing newline, a .gitignore, product source.
 function consumerRepo() {
-  const base = realpathSync(mkdtempSync(join(tmpdir(), 'fe-install-')));
+  const base = tempDir('fe-install-');
   const repo = join(base, 'repo');
   cpSync(FIXTURE, repo, { recursive: true });
   rmSync(join(repo, '.fe-delivery'), { recursive: true });

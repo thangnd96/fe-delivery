@@ -3,13 +3,12 @@
 // initialises its own copy when `specify` is installed, and skips otherwise.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, cpSync, existsSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { appendFileSync, cpSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { featureDir } from '../../scripts/lib/run.mjs';
 import { satisfies } from '../../scripts/lib/semver.mjs';
-import { FIXTURE, PLUGIN_ROOT } from '../helpers.mjs';
+import { FIXTURE, PLUGIN_ROOT, tempDir } from '../helpers.mjs';
 
 const compat = JSON.parse(readFileSync(join(PLUGIN_ROOT, 'compat', 'speckit.json'), 'utf8'));
 const probe = spawnSync('specify', ['version'], { encoding: 'utf8' });
@@ -20,7 +19,7 @@ let cached = null;
 function initialised() {
   if (process.env.FIXTURE) return process.env.FIXTURE;
   if (cached) return cached;
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'fe-speckit-')));
+  const dir = tempDir('fe-speckit-');
   cpSync(FIXTURE, dir, { recursive: true });
   const git = (...a) => execFileSync('git', a, { cwd: dir, stdio: 'ignore' });
   git('init', '-q', '-b', 'main');

@@ -1,5 +1,9 @@
 # Changelog
 
+## Chưa phát hành
+
+- **Test không còn để lại thư mục tạm.** Mỗi lần `npm test` để lại khoảng 100 thư mục trong `$TMPDIR`; trên máy người bảo trì đã tích lại 11.726 thư mục. Giờ test unit và contract tạo thư mục tạm qua `tempDir()` trong `tests/helpers.mjs`, và các thư mục này bị xoá khi tiến trình của file test kết thúc. Giới hạn: thư mục tạm vẫn còn lại khi test để một thư mục ở trạng thái chỉ đọc hay không đọc được (hiện không test nào làm vậy), khi lần chạy bị ngắt (Ctrl-C, file bị `--test-timeout` dừng, `abort`), hay khi một file test không thoát được vì còn timer hay socket đang chạy. Một test có tiến trình refresh nền giờ chờ tiến trình đó xong, để nó không tạo lại thư mục sau khi đã dọn.
+
 ## v0.6.0 — 2026-12-03
 
 Một chủ đề: đo được giá trị và bớt ma sát còn lại. Bản này nhỏ hơn 0.5.0 có chủ ý.
