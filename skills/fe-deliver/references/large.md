@@ -10,4 +10,4 @@ Chain: Medium plus a spec gate, checklists, verification after each phase, and a
 6. `speckit-tasks` (re-classify with C2), then `speckit-analyze`.
 7. Implement phase by phase. After each phase: commit, run `fe verify`, and run the fe-verifier L2 check for UI.
 8. `speckit-converge` (at most 2 loops). fe-reviewer with an explicit security/a11y pass.
-9. `fe report`, then `fe run end`. List deferred or blocked items in your summary.
+9. `fe run end` (it runs the checks without fresh results and writes the report). List deferred or blocked items in your summary.

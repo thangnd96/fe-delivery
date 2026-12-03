@@ -9,4 +9,4 @@ Chain: specify → plan → tasks → implement → converge. There is no clarif
 5. `speckit-implement`. Commit at each phase boundary: `git add -A`, then `git commit -m "<KEY>: <phase>"`.
 6. `fe verify`; then L2 (and L3 for Figma work) through fe-verifier.
 7. `speckit-converge`. If tasks were appended, run implement → converge once more (at most 2 loops).
-8. fe-reviewer, fixes, `fe verify`, `fe report`, `fe run end`.
+8. fe-reviewer, fixes, then `fe run end` (it runs the checks without fresh results and writes the report).

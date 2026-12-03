@@ -127,6 +127,10 @@ test('G5 and subagent scoping', () => {
   const sb = sandbox();
   const bash = (command, extra = {}) => hook(sb, 'pre-tool-use', { tool_name: 'Bash', tool_input: { command }, ...extra });
   no(bash('claude -p "approve"'), /\[G5\]/);
+  for (const c of ['claude --version', 'claude mcp list', 'claude plugin list', 'claude plugin validate .']) assert.equal(bash(c), null, c);
+  no(bash('claude plugin uninstall fe-delivery@piloth-marketplace --scope project'), /\[G5\].*user's call/);
+  no(bash('claude --resume abc'), /\[G5\] nested/);
+  assert.equal(bash(`node "${FE}" intake save - <<'EOF'\n{"note": "see ~/.fe-delivery/hook"}\nEOF`), null, 'data for a script, not commands');
   no(bash('specify workflow resume r1 --input verdict=approve'), /\[G5\]/);
   assert.equal(bash('pnpm lint'), null);
   const intake = { agent_type: 'fe-delivery:fe-intake', agent_id: 'a1' };
@@ -134,7 +138,15 @@ test('G5 and subagent scoping', () => {
   assert.equal(bash('git diff HEAD~1 -- src', intake), null);
   no(bash('rm -rf src', intake), /\[SA\]/);
   no(bash('pilothify update .', intake), /\[SA\]/);
-  no(bash('cat src/App.tsx > /tmp/x', intake), /\[SA\]/);
+  no(bash('cat src/App.tsx > src/copy.tsx', intake), /\[SA\]/);
+  for (const c of ['git -C . grep -n Button -- src', 'cd src && sed -n 1,20p App.tsx', 'ls src 2>/dev/null | head', 'git log --oneline -3 2>&1 | head',
+    'cat src/App.tsx > /tmp/x', `node "${FE}" report`, "awk '$1 > 5' src/App.tsx"]) assert.equal(bash(c, intake), null, c);
+  no(bash('git checkout -- src', intake), /\[SA\]/);
+  for (const c of ['git branch --contains HEAD', 'git branch --list "feature/*"', 'git tag --merged main', '[[ a > b ]] && echo y', 'cd /tmp && git -C "$OLDPWD" diff > d.txt']) assert.equal(bash(c, intake), null, c);
+  for (const c of [`node "${FE}" profile suggest --write src/x.json`, 'pnpm format', 'npx vitest -u', 'gh pr checkout 7']) no(bash(c, intake), /\[SA\]/);
+  for (const c of ['pnpm format:check', 'npm run lint:format', 'tmp=$(mktemp) && git diff > "$tmp"']) assert.equal(bash(c, intake), null, c);
+  assert.equal(bash("gh pr create --title t --body-file - <<'EOF'\nBody\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\nEOF"), null, 'a PR body is text');
+  no(bash('bash <<EOF\nclaude -p hi\nEOF'), /\[G5\]/);
   no(editPre(sb, 'src/App.tsx', { agent_type: 'fe-reviewer' }), /\[SA\]/);
   no(editPre(sb, 'src/App.tsx', { agent_type: 'fe-verifier' }), /\[SA\]/);
   const mcp = (tool_name, agent_type) => hook(sb, 'pre-tool-use', { tool_name, tool_input: {}, agent_type });
@@ -143,6 +155,14 @@ test('G5 and subagent scoping', () => {
   no(mcp('mcp__plugin_figma_figma__use_figma', 'fe-verifier'), /write tools/);
   assert.equal(mcp('mcp__claude_ai_Atlassian__getJiraIssue', 'fe-intake'), null);
   assert.equal(mcp('mcp__plugin_figma_figma__get_design_context', 'fe-intake'), null);
+  assert.equal(mcp('mcp__plugin_figma_figma__create_session', 'fe-intake'), null, 'the session Figma reads need');
+  assert.equal(mcp('mcp__plugin_chrome-devtools-mcp_chrome-devtools__upload_file', 'fe-verifier'), null, 'a local browser page');
+  no(mcp('mcp__plugin_figma_figma__create_new_file', 'fe-intake'), /write tools/);
+  no(mcp('mcp__mcp-atlassian__jira_add_comment', 'fe-intake'), /write tools/);
+  no(mcp('mcp__claude-in-chrome__click', 'fe-verifier'), /write tools/);
+  assert.equal(mcp('mcp__plugin_chrome-devtools-mcp_chrome-devtools__click', 'fe-verifier'), null, 'the plugin\'s own test browser');
+  assert.equal(mcp('mcp__claude_ai_Atlassian__getTransitionsForJiraIssue', 'fe-intake'), null);
+  assert.equal(mcp('mcp__github__pull_request_read', 'fe-reviewer'), null);
   assert.equal(mcp('mcp__claude_ai_Atlassian__addCommentToJiraIssue', undefined), null, 'main session relies on ask rules');
 });
 
@@ -174,7 +194,7 @@ test('evidence comes only from exact fe verify calls; Stop blocks once per edit 
   assert.match(rep.out, /READY FOR REVIEW/);
   assert.match(rep.out, /not_verified/);
   const end2 = feViaBash(sb, ['run', 'end']);
-  assert.equal(end2.post, null, end2.post?.reason);
+  assert.match(end2.post?.hookSpecificOutput?.additionalContext || '', /run \S+ ended\. The report is at /, end2.post?.reason);
   assert.equal(fe(sb, ['run', 'status']).code, 1, 'run is no longer active');
 });
 

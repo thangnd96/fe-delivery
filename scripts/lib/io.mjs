@@ -38,3 +38,15 @@ export function addContext(eventName, text) {
 export function block(reason) {
   return { decision: 'block', reason: `fe-delivery: ${reason}` };
 }
+
+// Several PostToolUse results as one: block reasons and additional contexts are each joined.
+export function mergeFeedback(...outs) {
+  const list = outs.filter(Boolean);
+  if (list.length <= 1) return list[0] || null;
+  const out = {};
+  const reasons = list.filter((o) => o.decision === 'block').map((o) => o.reason);
+  if (reasons.length) Object.assign(out, { decision: 'block', reason: reasons.join('\n') });
+  const contexts = list.map((o) => o.hookSpecificOutput?.additionalContext).filter(Boolean);
+  if (contexts.length) out.hookSpecificOutput = { hookEventName: 'PostToolUse', additionalContext: contexts.join('\n') };
+  return out;
+}

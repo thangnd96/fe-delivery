@@ -1,5 +1,5 @@
 {
-  "description": "fe-delivery guard: router enforcement, Spec Kit ordering, human gates, risk and diff budgets, measured evidence. Graph-first intake and graph freshness (G9, G10, background refresh after git commands). No-op outside repositories with .fe-delivery/profile.json.",
+  "description": "fe-delivery guard: router enforcement, Spec Kit ordering, human gates, risk and diff budgets, measured evidence. Graph-first intake and graph freshness (G9, G10, background refresh after git commands). Smart comments: context comments and comments that repeat the code are flagged (G11). No-op outside repositories with .fe-delivery/profile.json.",
   "hooks": {
     "SessionStart": [
       {

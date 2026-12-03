@@ -1,4 +1,7 @@
 // Deterministic delivery report built from the run ledger (ARCHITECTURE §11).
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { commentsLevel, describeHits, quoteComment } from './comments.mjs';
 import { graphFreshness, short } from './freshness.mjs';
 import { enforceLevel } from './pilothify.mjs';
 import { endConditions, gatesFor, stopAfter } from './run.mjs';
@@ -50,6 +53,27 @@ function graphLines(g) {
   return out;
 }
 
+function commentLines(ctx, diff) {
+  const level = commentsLevel(ctx.profile);
+  const out = ['## Comments added'];
+  const c = diff.comments;
+  if (level === 'off' || !c) {
+    out.push('comments.enforce = off: fe-delivery did not check comments in this run.', '');
+    return out;
+  }
+  const repeats = c.repeats || [];
+  out.push(`${c.added} new comment(s); ${c.context_count} record context, ${c.repeats_count ?? 0} repeat the code (comments.enforce: ${level}).`);
+  for (const i of c.context.slice(0, 100)) out.push(`- **context** ${i.path}:${i.line ?? '?'} ${quoteComment(i.shown ?? i.text, 160)} — ${describeHits(i.hits)}`);
+  for (const i of repeats.slice(0, 100)) out.push(`- **repeats the code** ${i.path}:${i.line ?? '?'} ${quoteComment(i.shown ?? i.text, 160)} — ${describeHits(i.hits)}`);
+  const flaggedAt = new Set([...c.context, ...repeats].map((i) => `${i.path}:${i.line}`));
+  const others = c.items.filter((i) => !flaggedAt.has(`${i.path}:${i.line}`));
+  for (const i of others.slice(0, 100)) out.push(`- ${i.path}:${i.line ?? '?'} ${quoteComment(i.shown ?? i.text, 160)}`);
+  const shown = Math.min(c.context.length, 100) + Math.min(repeats.length, 100) + Math.min(others.length, 100);
+  if (c.added > shown) out.push(`- … ${c.added - shown} more`);
+  out.push('');
+  return out;
+}
+
 function table(headers, rows) {
   if (rows.length === 0) return '_none_\n';
   const esc = (v) => String(v ?? '').replace(/\|/g, '\\|').replace(/\n/g, ' ');
@@ -60,11 +84,19 @@ function table(headers, rows) {
   ].join('\n') + '\n';
 }
 
+// Writes the report of run `r` to its file and returns it.
+export function writeReport(ctx, r) {
+  const md = buildReport(ctx, r);
+  mkdirSync(dirname(r.a.report), { recursive: true });
+  writeFileSync(r.a.report, md);
+  return md;
+}
+
 export function buildReport(ctx, r) {
   const run = r.run || {};
   const c = r.classification;
   const diff = r.diff || { files: [], total_files: 0, total_loc: 0 };
-  const missing = endConditions(ctx, r, { ignoreReport: true });
+  const missing = endConditions(ctx, r);
   const gates = gatesFor(ctx, r);
   const events = readEvents(ctx.key, r.runId);
   const denies = events.filter((e) => e.type === 'deny');
@@ -105,6 +137,7 @@ export function buildReport(ctx, r) {
     for (const h of diff.content_hits || []) out.push(`- content "${h.pattern}": ${h.path}`);
     out.push('');
   }
+  out.push(...commentLines(ctx, diff));
   out.push('## Evidence (measured by scripts)');
   out.push(table(['level', 'kind', 'command', 'exit', 'status', 'sha', 'finished'],
     r.evidence.map((e) => [e.level, e.kind, e.command, e.exit_code, e.status, (e.git_sha || '').slice(0, 10), e.finished_at])));

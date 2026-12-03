@@ -1,0 +1,93 @@
+# Weekly canary against the newest Claude Code and Node.js, so a change upstream shows up here
+# before users meet it. The newest Spec Kit is covered by speckit-update.yml. With the repository
+# secret ANTHROPIC_API_KEY it also runs one short real session (Haiku) to check that the hooks still
+# receive what they expect and that their advice still reaches the model. Opens, or comments on,
+# one issue when something breaks; never changes the code. Actions are pinned by tag like ci.yml.
+name: upstream-canary
+
+on:
+  schedule:
+    - cron: "17 0 * * 3"           # Wednesday 00:17 UTC = 07:17 Asia/Ho_Chi_Minh; avoid :00
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: upstream-canary
+  cancel-in-progress: true
+
+jobs:
+  canary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [lts/*, current]
+    steps:
+      - uses: actions/checkout@v4          # pinned by tag, like ci.yml
+      - uses: actions/setup-node@v4        # pinned by tag, like ci.yml
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Install the newest Claude Code
+        id: install
+        run: |
+          npm install -g @anthropic-ai/claude-code@latest
+          claude --version | tee "$RUNNER_TEMP/versions.txt"
+          node --version | tee -a "$RUNNER_TEMP/versions.txt"
+
+      - name: Validate the plugin with the newest Claude Code
+        id: validate
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          claude plugin validate . 2>&1 | tee "$RUNNER_TEMP/validate.log"
+
+      - name: Unit tests
+        id: tests
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          git config --global user.email ci@example.invalid
+          git config --global user.name ci
+          npm run check 2>&1 | tee "$RUNNER_TEMP/tests.log"
+          npm test 2>&1 | tee -a "$RUNNER_TEMP/tests.log"
+
+      - name: Hook contract in a real session
+        id: contract
+        if: env.ANTHROPIC_API_KEY != ''
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          work="$RUNNER_TEMP/consumer"
+          cp -R tests/fixtures/fe-app "$work"
+          cd "$work"
+          git init -q -b main && git add -A && git commit -qm fixture
+          export FE_DELIVERY_HOME="$RUNNER_TEMP/fe-home"
+          claude -p "[no-run] Create src/lib/canary.ts exporting const x = 1, with the comment // TODO: PROJ-1 above it. Use the Write tool." \
+            --plugin-dir "$GITHUB_WORKSPACE" --model haiku --permission-mode acceptEdits --max-turns 4 \
+            --output-format stream-json --verbose --include-hook-events > "$RUNNER_TEMP/session.jsonl"
+          grep -q 'fe-delivery \[G11\]' "$RUNNER_TEMP/session.jsonl"
+
+      - name: Report a break as an issue
+        if: failure() || steps.validate.outcome != 'success' || steps.tests.outcome != 'success' || steps.contract.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NODE_LABEL: ${{ matrix.node }}
+        run: |
+          title="upstream-canary: break with the newest Claude Code or Node"
+          {
+            echo "Versions:"; echo '```'; cat "$RUNNER_TEMP/versions.txt"; echo '```'
+            echo "Node ${NODE_LABEL}. install: ${{ steps.install.outcome }}, plugin validate: ${{ steps.validate.outcome }}, tests: ${{ steps.tests.outcome }}, hook contract: ${{ steps.contract.outcome }}"
+            echo; echo '```'; tail -n 60 "$RUNNER_TEMP/validate.log" 2>/dev/null; tail -n 80 "$RUNNER_TEMP/tests.log" 2>/dev/null; echo '```'
+            echo; echo "Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          } > "$RUNNER_TEMP/body.md"
+          existing=$(gh issue list --state open --search "in:title \"${title}\"" --json number --jq '.[0].number')
+          if [ -n "$existing" ]; then gh issue comment "$existing" --body-file "$RUNNER_TEMP/body.md"
+          else gh issue create --title "$title" --body-file "$RUNNER_TEMP/body.md"; fi
+          exit 1

@@ -31,8 +31,9 @@ export function repoContext(cwd) {
   const common = commonDir(root) || join(root, '.git');
   const key = repoKey(common);
   const activeRunId = getActiveRunId(key, root);
-  if (!profile && errors.length === 0 && !activeRunId) return null;
-  return { root, key, profile, profileErrors: errors, activeRunId };
+  const installed = existsSync(join(root, '.fe-delivery', 'install-manifest.json'));
+  if (!profile && errors.length === 0 && !activeRunId && !installed) return null;
+  return { root, key, profile, profileErrors: errors, activeRunId, installed };
 }
 
 export function relToRoot(root, filePath) {

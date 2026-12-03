@@ -3,41 +3,107 @@
   "$id": "fe-delivery/profile.schema.json",
   "title": ".fe-delivery/profile.json — per-repository policy",
   "type": "object",
-  "required": ["version", "jira", "checks", "tiers", "risk"],
+  "required": [
+    "version",
+    "jira",
+    "checks",
+    "tiers",
+    "risk"
+  ],
   "properties": {
-    "version": { "const": 1 },
+    "version": {
+      "const": 1
+    },
     "project": {
       "type": "object",
       "properties": {
-        "name": { "type": "string" },
-        "package_manager": { "enum": ["pnpm", "npm", "yarn", "bun"] },
-        "monorepo": { "type": "boolean" }
+        "name": {
+          "type": "string"
+        },
+        "package_manager": {
+          "enum": [
+            "pnpm",
+            "npm",
+            "yarn",
+            "bun"
+          ]
+        },
+        "monorepo": {
+          "type": "boolean"
+        }
       }
     },
     "jira": {
       "type": "object",
-      "required": ["project_keys"],
+      "required": [
+        "project_keys"
+      ],
       "properties": {
-        "site": { "type": "string" },
-        "project_keys": { "type": "array", "items": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]+$" } },
-        "branch_template": { "type": "string" }
+        "site": {
+          "type": "string"
+        },
+        "project_keys": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9_]+$"
+          }
+        },
+        "branch_template": {
+          "type": "string"
+        }
       }
     },
     "checks": {
       "type": "object",
       "properties": {
-        "typecheck": { "type": ["string", "null"] },
-        "lint": { "type": ["string", "null"] },
-        "test": { "type": ["string", "null"] },
-        "build": { "type": ["string", "null"] }
+        "typecheck": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "test": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "build": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
       }
     },
     "dev": {
       "type": "object",
       "properties": {
-        "start": { "type": ["string", "null"] },
-        "url": { "type": ["string", "null"] },
-        "storybook_url": { "type": ["string", "null"] }
+        "start": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "storybook_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
       }
     },
     "visual_qa": {
@@ -47,40 +113,89 @@
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["name", "width", "height"],
+            "required": [
+              "name",
+              "width",
+              "height"
+            ],
             "properties": {
-              "name": { "type": "string" },
-              "width": { "type": "integer", "minimum": 200 },
-              "height": { "type": "integer", "minimum": 200 }
+              "name": {
+                "type": "string"
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 200
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 200
+              }
             }
           }
         },
-        "mocks": { "enum": ["msw", "none"] }
+        "mocks": {
+          "enum": [
+            "msw",
+            "none"
+          ]
+        }
       }
     },
     "tiers": {
       "type": "object",
-      "required": ["trivial", "small", "medium"],
+      "required": [
+        "trivial",
+        "small",
+        "medium"
+      ],
       "properties": {
-        "trivial": { "$ref": "#/$defs/budget" },
-        "small": { "$ref": "#/$defs/budget" },
-        "medium": { "$ref": "#/$defs/budget" }
+        "trivial": {
+          "$ref": "#/$defs/budget"
+        },
+        "small": {
+          "$ref": "#/$defs/budget"
+        },
+        "medium": {
+          "$ref": "#/$defs/budget"
+        }
       }
     },
     "risk": {
       "type": "object",
-      "required": ["globs"],
+      "required": [
+        "globs"
+      ],
       "properties": {
-        "globs": { "type": "object" },
-        "content_patterns": { "type": "array", "items": { "type": "string" } },
+        "globs": {
+          "type": "object"
+        },
+        "content_patterns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "blast_radius": {
           "type": "object",
           "properties": {
-            "source": { "const": "pilothify" },
-            "edges": { "const": "EXTRACTED" },
-            "depth": { "type": "integer", "minimum": 1, "maximum": 6 },
-            "affected_threshold": { "type": "integer", "minimum": 1 },
-            "cross_package": { "type": "boolean" }
+            "source": {
+              "const": "pilothify"
+            },
+            "edges": {
+              "const": "EXTRACTED"
+            },
+            "depth": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 6
+            },
+            "affected_threshold": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "cross_package": {
+              "type": "boolean"
+            }
           }
         }
       }
@@ -88,40 +203,98 @@
     "rollout": {
       "type": "object",
       "description": "Rollout ring. shadow: every run stops after planning (classify, spec, plan, tasks, report) and hooks deny product-source edits and implementation skills. full: implementation enabled. Absent means full.",
-      "required": ["mode"],
+      "required": [
+        "mode"
+      ],
       "properties": {
-        "mode": { "enum": ["shadow", "full"] }
+        "mode": {
+          "enum": [
+            "shadow",
+            "full"
+          ]
+        }
       }
     },
     "graph": {
       "type": "object",
       "description": "pilothify graph use. enforce: warn (default when absent) refreshes the graph at run start (full) and at the checkpoints (intake save, classify, verify, run end), and warns in the console and the report when the intake skipped the graph; block refuses `fe intake save` (and the fe-reviewer launch, and fe-intake searches before any graph query) instead; off neither refreshes nor checks. git_hooks: false when the team does not want pilothify's git hooks (default true: fe-setup installs them per clone).",
       "properties": {
-        "enforce": { "enum": ["off", "warn", "block"] },
-        "git_hooks": { "type": "boolean" }
+        "enforce": {
+          "enum": [
+            "off",
+            "warn",
+            "block"
+          ]
+        },
+        "git_hooks": {
+          "type": "boolean"
+        }
+      }
+    },
+    "comments": {
+      "type": "object",
+      "description": "Comments in code (rule G11). A new comment is flagged when it records context (a ticket, spec, Figma or review reference, who asked, change history, the reason behind a decision, a workaround, a TODO-style note, \"we\") or only repeats the code. enforce: warn (default when absent) lets the edit through, tells the agent how to fix each flagged comment, and lists them in the report; block also denies an edit that adds a context comment and keeps a run from ending while its diff has one; off checks nothing. Comments written through Bash outside a run are not checked. Exempt: directives (eslint, @ts-*, prettier, webpack magic comments), comments the file or the base revision already had, and paths matching ignore (globs, for generated code).",
+      "properties": {
+        "enforce": {
+          "enum": [
+            "off",
+            "warn",
+            "block"
+          ]
+        },
+        "ignore": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
       }
     },
     "versions": {
       "type": "object",
       "properties": {
-        "speckit": { "type": "string" },
-        "pilothify": { "type": "string" }
+        "speckit": {
+          "type": "string"
+        },
+        "pilothify": {
+          "type": "string"
+        }
       }
     },
     "data": {
       "type": "object",
       "properties": {
-        "commit_intake_summary": { "type": "boolean" }
+        "commit_intake_summary": {
+          "type": "boolean"
+        }
+      }
+    },
+    "team": {
+      "type": "object",
+      "description": "Team statistics. share_summaries: when a run ends, write a summary of it (no source text: tier, timings, check and UI results, denials, author name) to .fe-delivery/summaries/<run-id>.json, to commit with the change; `fe stats --team` reads them.",
+      "properties": {
+        "share_summaries": {
+          "type": "boolean"
+        }
       }
     }
   },
   "$defs": {
     "budget": {
       "type": "object",
-      "required": ["max_files", "max_loc"],
+      "required": [
+        "max_files",
+        "max_loc"
+      ],
       "properties": {
-        "max_files": { "type": "integer", "minimum": 1 },
-        "max_loc": { "type": "integer", "minimum": 1 }
+        "max_files": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_loc": {
+          "type": "integer",
+          "minimum": 1
+        }
       }
     }
   }

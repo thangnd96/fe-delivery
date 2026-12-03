@@ -56,6 +56,20 @@ export const hookFiles = (key, runId) => {
   };
 };
 
+// Events outside any run (denials), for `fe stats`; kept to the last 5,000 lines.
+export const outsideEventsFile = (key) => join(zones.hook(key), 'outside-events.jsonl');
+
+export function appendOutsideEvent(key, event) {
+  const f = outsideEventsFile(key);
+  try {
+    mkdirSync(dirname(f), { recursive: true });
+    appendFileSync(f, `${JSON.stringify({ at: new Date().toISOString(), ...event })}\n`);
+    if (statSync(f).size > 2 * 1024 * 1024) writeFileSync(f, `${readFileSync(f, 'utf8').split('\n').filter(Boolean).slice(-5000).join('\n')}\n`);
+  } catch {
+    // Statistics only: a log that cannot be written is skipped.
+  }
+}
+
 export function appendEvent(key, runId, event) {
   const f = hookFiles(key, runId).events;
   mkdirSync(dirname(f), { recursive: true });

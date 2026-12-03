@@ -2,7 +2,8 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { addedLines, numstat, untracked } from './git.mjs';
+import { commentsInRun, commentsLevel } from './comments.mjs';
+import { addedHunks, changedPaths, numstat, untracked } from './git.mjs';
 import { riskCategories } from './glob.mjs';
 import { isArtifactPath } from './paths.mjs';
 
@@ -29,14 +30,15 @@ function contentDigest(file) {
   }
 }
 
-export function computeDiff(root, baseSha, profile, excluded = []) {
+export function computeDiff(root, baseSha, profile, excluded = [], { repoKey = null, commentBaseline = null } = {}) {
   const skip = new Set(excluded);
+  const untrackedPaths = untracked(root);
   const files = new Map();
   for (const row of numstat(root, baseSha)) {
     if (!row.path || skip.has(row.path) || isArtifactPath(row.path)) continue;
     files.set(row.path, { path: row.path, added: row.added, removed: row.removed });
   }
-  for (const path of untracked(root)) {
+  for (const path of untrackedPaths) {
     if (skip.has(path) || isArtifactPath(path) || files.has(path)) continue;
     files.set(path, { path, added: countLines(join(root, path)), removed: 0 });
   }
@@ -47,14 +49,16 @@ export function computeDiff(root, baseSha, profile, excluded = []) {
     for (const category of riskCategories(globs, f.path)) riskHits.push({ category, path: f.path });
   }
   const patterns = profile?.risk?.content_patterns || [];
+  const hunks = patterns.length ? addedHunks(root, baseSha) : [];
+  const include = (path) => !isArtifactPath(path) && !skip.has(path);
   const contentHits = [];
   if (patterns.length) {
-    for (const { path, text } of addedLines(root, baseSha)) {
-      if (isArtifactPath(path) || skip.has(path)) continue;
-      for (const p of patterns) if (text.includes(p)) contentHits.push({ pattern: p, path });
+    for (const h of hunks) {
+      if (!include(h.path)) continue;
+      for (const text of h.lines) for (const p of patterns) if (text.includes(p)) contentHits.push({ pattern: p, path: h.path });
     }
-    for (const path of untracked(root)) {
-      if (isArtifactPath(path) || skip.has(path)) continue;
+    for (const path of untrackedPaths) {
+      if (!include(path)) continue;
       let text = '';
       try {
         text = readFileSync(join(root, path), 'utf8');
@@ -64,6 +68,11 @@ export function computeDiff(root, baseSha, profile, excluded = []) {
       for (const p of patterns) if (text.includes(p)) contentHits.push({ pattern: p, path });
     }
   }
+  const comments = commentsLevel(profile) === 'off'
+    ? null
+    : commentsInRun(root, baseSha, [...new Set([...changedPaths(root, baseSha), ...untrackedPaths])].filter((p) => !isArtifactPath(p)), {
+      profile, repoKey, baseline: commentBaseline || {},
+    });
   const totalLoc = list.reduce((n, f) => n + f.added + f.removed, 0);
   // Fingerprint the content, not only line counts: an edit that keeps the counts
   // (a = 1 → a = 2) must still invalidate earlier evidence.
@@ -77,6 +86,7 @@ export function computeDiff(root, baseSha, profile, excluded = []) {
     ui_changed: list.some((f) => UI_FILE.test(f.path)),
     risk_hits: riskHits,
     content_hits: contentHits,
+    comments,
     fingerprint,
   };
 }

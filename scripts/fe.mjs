@@ -2,10 +2,10 @@
 // fe — the CLI the fe-deliver conductor runs (inside the Bash sandbox). It writes only the
 // agent zone (~/.fe-delivery/agent) and prints FE_* trailers that hooks turn into hook-zone state.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { repoContext } from './lib/context.mjs';
-import { budgetExceeded } from './lib/diff.mjs';
+import { budgetExceeded, computeDiff } from './lib/diff.mjs';
 import { gateMarker, GATE_IDS, maxTier, requiredGates, tierRank } from './lib/gates.mjs';
 import { commonDir, head, toplevel } from './lib/git.mjs';
 import { riskCategories } from './lib/glob.mjs';
@@ -15,12 +15,14 @@ import {
   activeRunsFor, applyUninstall, ignoredBy, install, legacyWorktreeLine, legacyWorktreeNotice, MANIFEST, planUninstall, readManifest,
 } from './lib/install.mjs';
 import { atlassianReminder, atlassianV1InProject } from './lib/mcp.mjs';
-import { feCliPath, repoKey, zones } from './lib/paths.mjs';
+import { feCliPath, pluginRoot, repoKey, zones } from './lib/paths.mjs';
 import {
   describeGitHooks, describeRefresh, enforceLevel, ensureGraph, gitHooksState, installGitHooks, recordGraphWarnings, uninstallGitHooks,
 } from './lib/pilothify.mjs';
-import { buildReport, graphSummary } from './lib/report.mjs';
-import { applyRunProfile, endConditions, gatesFor, loadRun, stopAfter } from './lib/run.mjs';
+import { graphSummary, writeReport } from './lib/report.mjs';
+import { SUMMARY_DIR, inPeriod, localRecords, outsideDenials, statsMarkdown, summarize, teamRecords } from './lib/stats.mjs';
+import { suggestProfile } from './lib/suggest.mjs';
+import { after, applyRunProfile, endConditions, gatesFor, loadRun, stopAfter } from './lib/run.mjs';
 import { validateNamed } from './lib/schema.mjs';
 import { agentFiles, readEvents, readJson, writeJson } from './lib/state.mjs';
 import { trailer } from './lib/trailers.mjs';
@@ -34,11 +36,13 @@ const HELP = `fe — fe-delivery CLI
   gate question <spec|plan|override|assessment> [--summary "text"]
   verify [--levels L0,L1]
   evidence add --level L2|L3 --kind ui_smoke|visual_compare --status pass|fail|not_verified|not_run [--reason "..."] [--viewport name] [--artifact path]...
-  report
+  report [--run <id>]
   graph ensure [--full]
   graph status [--json]
   git-hooks install|uninstall|status
   profile check
+  profile suggest [--write <file>]
+  stats [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--all | --team] [--json]
   doctor
   install --profile <file.json|-> [--speckit-installed-by-setup]
   uninstall [--dry-run] [--json] [--allow-dirty] [--force-runs] [--speckit] [--machine-state]`;
@@ -160,10 +164,22 @@ function status(ctx, r) {
     gates_missing: missing,
     diff: { files: diff.total_files, loc: diff.total_loc, ui_changed: Boolean(diff.ui_changed), last_edit_at: diff.last_edit_at || null },
     budget_exceeded: c ? budgetExceeded(ctx.profile, c.tier, r.diff) : null,
+    comments: diff.comments ? commentStatus(diff.comments) : null,
     evidence: r.evidence.map((e) => `${e.kind}:${e.status}@${e.finished_at}`),
     claims: r.claims.map((x) => `${x.level}/${x.kind}:${x.status}@${x.at}`),
     end_conditions_missing: remaining,
     graph: graphSummary(ctx, r),
+  };
+}
+
+function commentStatus(comments) {
+  const at = (f) => `${f.path}:${f.line ?? '?'}`;
+  return {
+    added: comments.added,
+    context_count: comments.context_count,
+    context: comments.context.slice(0, 100).map(at),
+    repeats_count: comments.repeats_count ?? 0,
+    repeats: (comments.repeats || []).slice(0, 100).map(at),
   };
 }
 
@@ -186,14 +202,45 @@ function checkpointRefresh(ctx, checkpoint, runId = ctx.activeRunId) {
   return rec;
 }
 
+// The working-tree fingerprint the hooks use for "the last edit" (comment scan left out).
+function treeState(ctx, r) {
+  const state = r.state || {};
+  if (!state.base_sha) return null;
+  const d = computeDiff(ctx.root, state.base_sha, { ...ctx.profile, comments: { enforce: 'off' } }, state.initial_dirty || []);
+  return { fingerprint: d.fingerprint, files: new Map(d.files.map((f) => [f.path, `${f.added}/${f.removed}`])) };
+}
+
+const CHECK_CONDITION = /^(?:fresh evidence for|a passing) "/;
+
+// Runs the checks that have no passing result since the last edit, then asks to end: the hooks
+// record that evidence, write the report, and end the run or list what is missing. When something
+// other than a check is missing (a gate, the classification, the L2 result), no check runs: the
+// run could not end anyway.
 function runEnd() {
   const ctx = ctxOrFail();
   const r = runOrFail(ctx);
   // The next task starts from a graph that matches this working tree.
   checkpointRefresh(ctx, 'run end', r.runId);
-  const missing = endConditions(ctx, r);
-  if (missing.length) console.log(`Not ready to end; missing:\n- ${missing.join('\n- ')}`);
-  else console.log(`Requesting end of run ${r.runId}.`);
+  const lastEdit = r.diff?.last_edit_at;
+  const blocking = endConditions(ctx, r).filter((m) => !CHECK_CONDITION.test(m));
+  if (blocking.length) {
+    console.log(`Not running the checks: the run cannot end until these are done:\n- ${blocking.join('\n- ')}`);
+  } else if (r.diff?.total_files && stopAfter(ctx, r).value !== 'plan') {
+    // A check whose latest result since the last edit is not a pass runs again (as endConditions judges it).
+    const stale = checkPlan(ctx.profile, ['L0', 'L1'])
+      .filter(([, kind]) => r.evidence.filter((e) => e.kind === kind && after(e.finished_at, lastEdit)).pop()?.status !== 'pass');
+    if (stale.length) {
+      console.log(`Running the checks without a passing result since the last edit: ${stale.map(([, kind]) => kind).join(', ')}.`);
+      const before = treeState(ctx, r);
+      runChecks(ctx, r, stale);
+      const now = treeState(ctx, r);
+      if (before && now && before.fingerprint !== now.fingerprint) {
+        const touched = [...new Set([...before.files.keys(), ...now.files.keys()])].filter((p) => before.files.get(p) !== now.files.get(p));
+        console.log(`Warning: the checks changed the working tree${touched.length ? ` (${touched.slice(0, 10).join(', ')})` : ''}. The hooks count that as an edit, so these results are older than it; ignore the output in .gitignore or make the check not write.`);
+      }
+    }
+  }
+  console.log(`Requesting end of run ${r.runId}. The hooks record the evidence above, write the report (${r.a.report}), and end the run or list what is missing.`);
   console.log(trailer('RUN_END_REQUEST', { run_id: r.runId }));
 }
 
@@ -359,17 +406,17 @@ function gateQuestion(o) {
 }
 
 // ---------------- verify / evidence ----------------
-function verify(o) {
-  const ctx = ctxOrFail();
-  const r = runOrFail(ctx);
-  // The graph takes in the code written so far, for the fe-reviewer's `pilothify affected`.
-  checkpointRefresh(ctx, 'verify', r.runId);
-  const levels = list(o.levels).length ? list(o.levels) : ['L0', 'L1'];
-  const checks = ctx.profile.checks || {};
+// The profile checks of `levels`, as [level, kind, command].
+function checkPlan(profile, levels) {
+  const checks = profile.checks || {};
   const plan = [];
   if (levels.includes('L0')) for (const k of ['typecheck', 'lint', 'build']) if (checks[k]) plan.push(['L0', k, checks[k]]);
   if (levels.includes('L1') && checks.test) plan.push(['L1', 'test', checks.test]);
-  if (plan.length === 0) console.log('No checks configured for the requested levels.');
+  return plan;
+}
+
+// Runs each check and prints its evidence trailer, which the hooks record.
+function runChecks(ctx, r, plan) {
   for (const [level, kind, command] of plan) {
     const started = new Date().toISOString();
     const res = spawnSync(command, { cwd: ctx.root, shell: true, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -391,6 +438,17 @@ function verify(o) {
       output_excerpt: output.slice(-1500),
     }));
   }
+}
+
+function verify(o) {
+  const ctx = ctxOrFail();
+  const r = runOrFail(ctx);
+  // The graph takes in the code written so far, for the fe-reviewer's `pilothify affected`.
+  checkpointRefresh(ctx, 'verify', r.runId);
+  const levels = list(o.levels).length ? list(o.levels) : ['L0', 'L1'];
+  const plan = checkPlan(ctx.profile, levels);
+  if (plan.length === 0) console.log('No checks configured for the requested levels.');
+  runChecks(ctx, r, plan);
 }
 
 function evidenceAdd(o) {
@@ -415,13 +473,32 @@ function evidenceAdd(o) {
 }
 
 // ---------------- report / graph / profile / doctor ----------------
-function report() {
+// The report of the active run (written fresh), or with no active run the one the latest run of
+// this checkout left (`--run <id>` picks another).
+function report(o = {}) {
   const ctx = ctxOrFail();
-  const r = runOrFail(ctx);
-  const md = buildReport(ctx, r);
-  mkdirSync(dirname(r.a.report), { recursive: true });
-  writeFileSync(r.a.report, md);
-  console.log(md);
+  if (ctx.activeRunId && typeof o.run !== 'string') {
+    console.log(writeReport(ctx, loadRun(ctx)));
+    return;
+  }
+  const runsDir = join(zones.agent(ctx.key), 'runs');
+  let ids = [];
+  try {
+    ids = readdirSync(runsDir);
+  } catch {
+    ids = [];
+  }
+  const mine = ids
+    .map((id) => ({ id, run: readJson(join(runsDir, id, 'run.json'), {}) }))
+    .filter((x) => (typeof o.run === 'string' ? x.id === o.run : x.run.worktree === ctx.root))
+    .sort((a, b) => String(b.run.created_at || b.id).localeCompare(String(a.run.created_at || a.id)));
+  if (!mine.length) fail(typeof o.run === 'string' ? `no run ${o.run} in this repository` : 'no run in this checkout yet (fe run start ...)');
+  const r = loadRun(ctx, mine[0].id);
+  try {
+    console.log(readFileSync(r.a.report, 'utf8'));
+  } catch {
+    console.log(writeReport(ctx, r));
+  }
 }
 
 // `fe graph ensure` always runs pilothify (about 1 s when nothing changed): `update`, or with
@@ -500,6 +577,46 @@ function profileCheck() {
   if (!ctx) fail('no .fe-delivery/profile.json in this repository');
   if (ctx.profileErrors.length) fail(`profile invalid:\n- ${ctx.profileErrors.join('\n- ')}`);
   console.log('profile ok');
+}
+
+// A draft profile from the repository itself (fe-setup step 3); --write saves it to a file.
+function profileSuggest(o) {
+  const root = gitRootOrFail();
+  const template = JSON.parse(readFileSync(join(pluginRoot(), 'templates', 'profile.example.json'), 'utf8'));
+  const compat = JSON.parse(readFileSync(join(pluginRoot(), 'compat', 'speckit.json'), 'utf8'));
+  const { profile, notes } = suggestProfile(root, template, compat);
+  const text = `${JSON.stringify(profile, null, 2)}\n`;
+  if (typeof o.write === 'string') {
+    // A draft is never written over the guard configuration: fe-setup installs it with `fe install`.
+    if (/(?:^|\/)\.fe-delivery(?:\/|$)/.test(resolve(o.write))) fail('write the draft outside .fe-delivery/ (for example /tmp/profile.json); `fe install --profile` installs it');
+    writeFileSync(o.write, text);
+    console.log(`Wrote ${o.write}.`);
+  } else console.log(text);
+  for (const n of notes) console.error(`note: ${n}`);
+}
+
+// What the runs delivered, what the checks caught, and what the guard cost: this repository's
+// runs on this machine, every repository's (--all), or the summaries the team committed (--team).
+function stats(o) {
+  const ctx = repoContext(process.cwd());
+  if (!o.all && !ctx) fail('not inside a repository with fe-delivery; run it there, or pass --all');
+  const period = { since: typeof o.since === 'string' ? o.since : null, until: typeof o.until === 'string' ? o.until : null };
+  for (const [k, v] of Object.entries(period)) if (v && Number.isNaN(Date.parse(v))) fail(`--${k} needs a date (YYYY-MM-DD)`);
+  let records;
+  if (o.team) {
+    records = teamRecords(ctx.root);
+    if (!records.length) fail(`no run summaries in ${SUMMARY_DIR}; set team.share_summaries in the profile and commit the summaries runs write`);
+  } else records = localRecords(ctx?.key, { all: Boolean(o.all) });
+  records = records.filter((r) => inPeriod(r, period));
+  const outside = o.team ? [] : outsideDenials(ctx?.key, { all: Boolean(o.all) }).filter((e) => inPeriod({ started_at: e.at }, period));
+  const s = summarize(records, outside);
+  if (o.json) {
+    console.log(JSON.stringify({ period, ...s }, null, 2));
+    return;
+  }
+  const scope = o.team ? 'team' : o.all ? 'all repositories on this machine' : 'this repository on this machine';
+  const range = [period.since && `from ${period.since}`, period.until && `to ${period.until}`].filter(Boolean).join(' ');
+  console.log(statsMarkdown(s, { period: [scope, range].filter(Boolean).join(', ') }));
 }
 
 function doctor() {
@@ -674,6 +791,8 @@ switch (true) {
   case cmd === 'graph status': graphStatus(o); break;
   case a0 === 'git-hooks': gitHooks(o); break;
   case cmd === 'profile check': profileCheck(o); break;
+  case cmd === 'profile suggest': profileSuggest(o); break;
+  case a0 === 'stats': stats(o); break;
   case a0 === 'doctor': doctor(o); break;
   case a0 === 'install': installCmd(o); break;
   case a0 === 'uninstall': uninstallCmd(o); break;

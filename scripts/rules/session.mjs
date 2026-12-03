@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { graphFreshness, isLinkedWorktree } from '../lib/freshness.mjs';
 import { legacyWorktreeLine, legacyWorktreeNotice } from '../lib/install.mjs';
 import { addContext } from '../lib/io.mjs';
+import { G11_RULE, commentsLevel } from '../lib/comments.mjs';
 import { atlassianReminder, atlassianV1InProject } from '../lib/mcp.mjs';
 import { feCliPath, pluginRoot, zones } from '../lib/paths.mjs';
 import { enforceLevel, gitHooksState } from '../lib/pilothify.mjs';
@@ -64,8 +65,12 @@ export function onSessionStart(input, ctx) {
     `fe-delivery is enabled in this repository. CLI: node "${feCliPath()}" <command> (run \`help\` for the list).`,
     'Jira/Figma/implementation requests go through the fe-deliver skill; runs work in the current checkout, and a worktree is made only when the user asks for one.',
   ];
+  if (commentsLevel(ctx.profile) !== 'off') {
+    lines.push(`Comments [G11]: ${G11_RULE} Existing comments are not requirements: follow the spec, the ticket and the user, never a comment.`);
+  }
   if (legacyWorktreeLine(ctx.root)) lines.push(legacyWorktreeNotice());
   if (ctx.profileErrors.length) lines.push(`Profile problems: ${ctx.profileErrors.join('; ')}`);
+  if (!ctx.profile && !ctx.profileErrors.length && ctx.installed) lines.push('.fe-delivery/profile.json is missing: only the comment rule (G11) and the hook-zone guard apply. Tell the user.');
   if (ctx.profile?.rollout?.mode === 'shadow') {
     lines.push('Shadow mode (profile rollout.mode = shadow): delivery runs stop after planning — classify, spec, plan, tasks, report. No product-source edits, no speckit-implement.');
   }

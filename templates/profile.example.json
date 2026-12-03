@@ -40,6 +40,8 @@
   },
   "rollout": { "mode": "full" },
   "graph": { "enforce": "warn", "git_hooks": true },
+  "comments": { "enforce": "warn", "ignore": ["*.gen.ts", "**/generated/**", "**/__generated__/**"] },
   "versions": { "speckit": "1.4.3", "pilothify": "0.1.7" },
-  "data": { "commit_intake_summary": true }
+  "data": { "commit_intake_summary": true },
+  "team": { "share_summaries": false }
 }

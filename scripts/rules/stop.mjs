@@ -12,17 +12,24 @@ export function onStop(input, ctx) {
   if (!diff || diff.total_files === 0) return null;
   const r = loadRun(ctx, runId);
   const missing = endConditions(ctx, r);
-  if (missing.length === 0) return null;
+  const state = readJson(r.h.state, {});
+  if (missing.length === 0) {
+    // Deliverable but still open: remind once per edit, so the run gets its report and ends.
+    if (input.stop_hook_active || state.last_stop_block === diff.fingerprint) return null;
+    writeJson(r.h.state, { ...state, last_stop_block: diff.fingerprint });
+    appendEvent(ctx.key, runId, { type: 'stop-reminded-end' });
+    return block(`run ${runId} meets its end conditions but is still open. Run \`fe run end\` (it writes the report and ends the run), or tell the user what you are still doing.`);
+  }
   if (input.stop_hook_active) {
     appendEvent(ctx.key, runId, { type: 'stop-with-missing', missing });
     return null;
   }
-  const state = readJson(r.h.state, {});
   if (state.last_stop_block === diff.fingerprint) return null;
   writeJson(r.h.state, { ...state, last_stop_block: diff.fingerprint });
   appendEvent(ctx.key, runId, { type: 'stop-blocked', missing });
   return block(
     `run ${runId} has changes but is not deliverable yet. Missing: ${missing.join('; ')}. `
-      + 'Either complete these (fe verify, fe evidence add, fe report), or tell the user clearly that the run is still in progress and what remains.',
+      + 'Run `fe run end`: it runs the checks that lack fresh evidence and writes the report. Record the L2 UI check first when the UI changed '
+      + '(fe-verifier, or `fe evidence add --level L2 … --status not_verified --reason …`). Or tell the user clearly that the run is still in progress and what remains.',
   );
 }

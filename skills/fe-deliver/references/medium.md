@@ -10,4 +10,4 @@ Chain: Small plus clarify, analyze, phased implementation and a reviewer. The `p
 6. `speckit-analyze`. Fix any inconsistencies between spec, plan and tasks.
 7. `speckit-implement`, one phase at a time. Commit after each phase and run `fe verify` after each phase.
 8. fe-verifier (L2/L3), `speckit-converge` (at most 2 loops), fe-reviewer, fixes.
-9. `fe verify`, `fe report`, `fe run end`.
+9. `fe run end` (it runs the checks without fresh results and writes the report).

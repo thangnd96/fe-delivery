@@ -1,5 +1,168 @@
 # Changelog
 
+## v0.5.0 — 2026-12-03
+
+Agent comment quá vô tội vạ: nhắc lại code, kể việc vừa làm, ghi ticket và lý do. Comment ghi ngữ cảnh về sau thành tư liệu để agent biện minh cho cách làm sai. Bản này hướng agent viết comment **smart**: ít, comment nào cũng đáng đọc, nói về code như hiện tại. Mặc định hook không chặn comment; nó nhắc ngay lúc agent viết, kèm cách sửa.
+
+Bản này cũng sửa những nhược điểm lộ ra khi đọc dữ liệu dùng thật: 66 run trên 4 repo, từ 16/11 đến 2/12. Nhìn lại thì các bản trước, và phần lớn quá trình làm bản này, đã sai cùng một chỗ: kiểm bằng kịch bản giả lập, thêm luật và vá heuristic, trong khi dữ liệu thật cho thấy guard đang chặn nhầm rất nhiều việc vô hại.
+
+- **Subagent chỉ-đọc không còn bị chặn khi chỉ đọc.**
+  - Trước đây `fe-intake`/`fe-reviewer` chỉ được chạy một danh sách lệnh đọc hẹp, nên bị chặn 755 lần trong 66 run (khoảng 11 lần mỗi run), với cả `git grep`, `git -C … log`, `ls … 2>/dev/null`, `cd … &&`, `sed -n`, `node fe.mjs report`.
+  - Giờ hook chỉ chặn lệnh **ghi**. Lệnh được tách thành từ theo đúng cách shell xử lý dấu nháy, rồi đối chiếu với redirect, chương trình ghi file, sửa tại chỗ, lệnh git đổi cây làm việc, index hay lịch sử, cài package, tuỳ chọn ghi ra file, và giải nén. File nháp trong `/tmp` được phép.
+  - Chạy lại các lần chặn thật trong transcript cũ (943 lần, 919 lệnh khác nhau) qua luật mới: còn 0. Chạy lại mọi lệnh Bash từng được cho qua: chỉ vài dạng `git branch --contains`/`--list` của `fe-intake` bị chặn mới, và đã sửa.
+- **G8 trong run cũng chỉ chặn lệnh ghi.** Trước đây Bash trong run chỉ được đọc `.fe-delivery` bằng vài lệnh quen thuộc, nên bị chặn 94 lần. Chạy lại 141 lần chặn G8 bằng Bash trong transcript cũ: không lần nào là ghi thật, và luật mới cho qua cả 141. Trong lẫn ngoài run, G8 và luật subagent chỉ-đọc giờ dùng chung một bộ nhận diện lệnh ghi (`scripts/lib/bash-writes.mjs`).
+- **Sửa lỗi: `fe-intake` không đọc được Figma.** Gọi `create_session` của Figma MCP, bước bắt buộc trước khi đọc design, bị coi là "ghi" vì tên mở đầu bằng `create`, và bị chặn 39 lần. Giờ hook có danh sách công cụ chỉ đọc dù tên là động từ, và thao tác trên trình duyệt kiểm thử cục bộ (chrome-devtools, playwright; ví dụ `upload_file` khi kiểm UI) không còn bị coi là ghi ra ngoài. Ngược lại, công cụ MCP giờ được xét theo mọi từ trong tên (`jira_add_comment`, `slack_send_message`, `trash_file` là ghi), và trình duyệt đã đăng nhập của người dùng (Claude in Chrome, trình duyệt có sẵn) bị coi là ghi trừ khi chỉ xem.
+- **`fe run end` tự làm việc vặt.** Stop từng bị giữ 143 lần (khoảng 2,2 lần mỗi run). 142 lần trong đó có "report chưa mới", nhưng 107 lần còn thiếu kết quả kiểm UI (L2), là điều kiện được giữ có chủ ý. Chỉ 33 lần là chỉ vì report hay check chưa chạy lại, nên số lần Stop bị giữ dự kiến giảm khoảng một phần tư (từ khoảng 2,2 xuống khoảng 1,7 mỗi run), không phải phần lớn.
+  - `fe run end` giờ tự chạy các check chưa có kết quả pass sau lần sửa cuối, rồi hook tự viết report khi run xin kết thúc. Report không còn là điều kiện agent phải tự làm.
+  - Khi còn thiếu điều kiện khác check (gate, classification, kết quả L2), `fe run end` không chạy check, vì run chưa thể kết thúc.
+  - Khi check tự sửa file trong cây làm việc, nên kết quả của nó luôn cũ hơn "lần sửa cuối", `fe run end` cảnh báo kèm tên file.
+  - Run kết thúc thì hook báo đường dẫn report, và `fe report` vẫn in được report của run vừa xong (`--run <id>` cho run khác).
+  - Run đủ điều kiện mà chưa `fe run end` thì Stop nhắc một lần cho mỗi lượt sửa.
+  - Kiểm UI (L2) vẫn là bước của `fe-verifier`. `fe verify` và `fe run end` cần `timeout: 600000` vì chạy cả bộ check (skill đã dặn).
+- **`fe stats`.** Tổng hợp từ bản ghi run trên máy, hoặc của cả team:
+  - những gì đã giao;
+  - những gì check bắt được trước review: trên dữ liệu thật có 69 kết quả fail (19 check, 42 kiểm UI, 8 so Figma) được ghi lại trong các run sau đó đã kết thúc, tức là đã được sửa cho pass, gồm 28 cặp run × check khác nhau;
+  - chi phí của guard: số lần bị chặn theo luật trên mỗi run, và cả ngoài run (giờ được ghi lại), số lần Stop bị giữ.
+
+  Có lọc theo khoảng ngày, xuất markdown để gửi lead, hoặc `--json`.
+- **Chế độ team.** `team.share_summaries: true` khiến mỗi run kết thúc ghi một summary không chứa mã nguồn vào `.fe-delivery/summaries/`, để commit; `fe stats --team` đọc chúng.
+- **`fe profile suggest`.** Soạn profile từ chính repo: trình quản lý package, các check có thật trong `package.json`, cổng dev, Jira key trong lịch sử git (bỏ qua mã spec như `FR-…`), và glob vùng rủi ro khớp với file có thật. `fe-setup` dùng bản này làm nháp. Trên store-web, các check gợi ý khớp đúng profile thật.
+- **Bỏ lớp G11 cho Bash ngoài run.** Lớp này chụp file trước và sau mỗi lệnh Bash ở mức `block`. Không repo nào dùng `block`, lớp này phức tạp nhất, và vòng kiểm 7–9 tìm ra lỗi ở đây nhiều nhất. Mức `block` vẫn chặn comment ngữ cảnh lúc Edit/Write và vẫn giữ run lại khi diff còn comment ngữ cảnh.
+- **Bỏ phần đoán script.** Phần đọc `node -e`/`python -c` và script heredoc thêm ở các vòng kiểm trước đã bị bỏ. Đó là cuộc đuổi bắt không có hồi kết. Giới hạn này được ghi rõ; profile đã commit là chốt chặn. `fe profile suggest --write` từ chối ghi vào `.fe-delivery/`, và `--write` của CLI `fe` được tính là ghi.
+- **Canary hàng tuần** (`upstream-canary.yml`) với Claude Code và Node mới nhất: chạy `claude plugin validate .` và toàn bộ test, và khi repo có secret `ANTHROPIC_API_KEY` thì chạy một phiên Claude Code thật để kiểm hook vẫn nhận đúng dữ liệu và lời nhắc vẫn tới model. Mở (hay bình luận vào) một issue khi gãy. Spec Kit mới nhất vẫn do `speckit-update.yml` kiểm.
+- **Tài liệu:**
+  - `docs/QUICKSTART.md`: 10 phút cho người mới;
+  - `README.en.md`: tổng quan tiếng Anh;
+  - `CONTRIBUTING.md`: luật mới phải dựa vào dữ liệu dùng thật và tính chi phí cho developer; ưu tiên giải pháp cấu trúc; dừng vá heuristic khi lợi ích giảm; cần người bảo trì thứ hai.
+
+- **Luật mới G11 (PreToolUse).** Khi Edit, Write hay MultiEdit thêm comment bị nhắc, edit vẫn đi qua và agent nhận lời nhắc nêu comment nào, cụm nào bị bắt, và cách sửa cho từng loại. Áp dụng ở mọi repo có profile, cả trong lẫn ngoài run.
+  - Comment bị nhắc, Anh và Việt:
+    - nhắc lại hoặc kể lại code: comment một dòng sát dòng code, mà mọi từ (tối đa 5) đã có trong dòng code đó (`// Page size` trên `pageSize: number;`), hoặc là câu lệnh ngắn mà mọi từ ngoài động từ đã có trong code (`// Show error toast` trên `toast.error(e)`; không tính trên khai báo, hay khi có "only", "when", "before", "so", "chỉ", "khi", "để"…). Sửa: xoá;
+    - tham chiếu ticket/spec/Figma/review (`PROJ-12`, `FR-003`, `FR-019a`, `AC04`, `T012`, node Figma, `PR #42`, "See #123", "Design: …", `spec 008`, `§2.1`, `research R3`, `contract §6`, `(D26)`, `decision D26`, `Decision 26`, `ADR 0007`, `CHK012`, `EC-2`, `Story 2`, `Review #4`, `Issue 123`, `prd L529`, `uic L181`, "the PRD"; mã lỗi `ERR-401`, `RUNTIME-001`, `CVE-…` và `prd` viết thường chỉ môi trường production không tính). Sửa: bỏ tham chiếu, ghi chính quy tắc nếu người đọc cần;
+    - ai yêu cầu ("per the design", "per review", "following the spec", "to match the mock", "because the design …", "requested by product", "confirmed with BE", "agreed with BE", "PM confirmed", "theo yêu cầu của PM", "cho đúng thiết kế", "chốt với PM"; không tính "design system", "theo design system", và "the spec"/"as specified"/"Requirements:" trong câu nói về chuẩn web hay nền tảng như "According to the spec, fetch rejects…", "Requirements: Node 18+"). Sửa: nói code làm gì;
+    - lịch sử thay đổi ("Fixed …", "Added the …", "Now uses …", "previously", "đã thêm", "chỉnh lại"). Sửa: tả code như hiện tại;
+    - lý do của một quyết định ("on purpose", "by design", "just in case", "for now", "for backward compatibility", "workaround", "temp fix", "Kept for", "Why we …" ở đầu câu, "do not remove", "cố ý", "lý do là", "Lý do chuyển:", "tạm thời", "tạm ẩn"; "lý do" dùng như danh từ, như "ô nhập lý do", và "which is why …" giải thích kỹ thuật không tính). Sửa: bỏ, hoặc ghi sự thật lâu dài mà code dựa vào;
+    - `TODO`/`FIXME`/`NOTE:`, "not handled yet", "will be replaced", "sau này sẽ", "chờ BE". Sửa: làm luôn hoặc báo người dùng;
+    - giọng "we" kể quyết định ("we decided", "we need", "let's", "chúng ta").
+  - Lý do kỹ thuật ("because the API returns cents", "so that", "to avoid", "ensures", "instead of throwing", "vì", "để tránh", "thay vì") không bị nhắc: đó là sự thật về code, không phải ngữ cảnh.
+  - Các dòng `//` (hoặc `#`) liền nhau là một comment, nên comment chia nhiều dòng vẫn bị xét như một câu.
+  - Comment mới là bản sửa của comment cũ (sửa bên trong, dính hai comment cũ lại, tách một comment cũ) thì hook so từng từ và xét những câu có từ mới. Đổi "3 items" thành "4 items" trong câu cũ có `Per Figma …` và `PROJ-12` thì bị nhắc, còn thêm dòng `@param` cạnh trích dẫn cũ thì không. Câu cũ xuống dòng sang dòng mở đầu bằng từ viết tắt (`API`, `NFC`) vẫn là một câu. Comment chỉ được ghép với comment cũ khi là mảnh cắt ra (từ 12 ký tự, hoặc trọn các dòng đầu/cuối của đoạn cũ), nối các comment cũ, hoặc giống ít nhất nửa số từ (không tính từ đệm), nên đổi `TODO` này lấy `TODO` khác vẫn bị nhắc. Lời nhắc trích nguyên các câu có chữ mới và dòng bắt đầu chữ mới.
+  - Lời nhắc liệt kê đủ 20 comment đầu, phần còn lại theo vị trí `file:dòng`.
+  - Hook dựng nội dung file sau edit rồi so toàn bộ comment trước và sau, nên sửa chữ bên trong comment có sẵn cũng bị thấy. `old_string` rỗng được coi là tạo file; `old_string` không khớp nguyên văn thì xét phần text của chính edit, có thử khớp sau khi chuẩn hoá dấu nháy như Claude Code.
+  - Không bị xét:
+    - directive trần, khớp nguyên dòng (`eslint-disable-next-line <rule>`, `@ts-expect-error`, `prettier-ignore`, magic comment webpack/vite, `@type {…}`, `#region`). Có chữ đi sau thì phần chữ được xét;
+    - comment file đã có trước edit hoặc ở commit gốc, tính theo số bản: chép thêm một bản `// (new)` mà file đã có vẫn bị nhắc;
+    - lúc Edit, comment mà file khác đã có ở commit gốc (nguyên văn, từ 12 ký tự), coi như đi theo code chuyển chỗ;
+    - file khớp `comments.ignore`;
+    - file không phải code;
+    - artifact của Spec Kit.
+  - Scanner hiểu chuỗi, template literal kể cả `${…}`, regex literal, URL (`https://`, `href=//…`, `url(//…)`), dấu nháy đơn trong chữ, JSX `{/* */}`, `<!-- -->`, và CSS trong styled-components/emotion.
+
+    File hỗ trợ:
+    - `.ts/.tsx/.js/.jsx/.mjs/.cjs`;
+    - `.vue/.svelte/.astro/.html`;
+    - `.css/.scss/.sass/.less/.styl/.pcss`;
+    - `.mdx`;
+    - `#` comment trong `.yml/.yaml/.sh/.graphql/.toml`, có tính heredoc và `"""`;
+    - `tsconfig*.json`, `.jsonc`.
+- **Mức** (`comments.enforce` trong profile):
+  - `warn` là mặc định, kể cả với profile cũ không có khoá này: chỉ nhắc, và report liệt kê;
+  - `block` cho team muốn chặn cứng: chặn edit có comment ngữ cảnh, chặn kết thúc run khi diff còn comment ngữ cảnh (T1 và `fe run end` báo `[G11] delete or rewrite the N comment(s) this run added that record context`), Comment nhắc lại code vẫn chỉ được nhắc. Comment viết qua Bash ngoài run không được xét;
+  - `off`.
+- **Trong run.** Mỗi lần tính diff, hook so comment của từng file đã đổi với bản ở commit gốc (một lệnh `git cat-file --batch`), kể cả comment viết qua Bash.
+  - Rename được tách thành xoá + thêm.
+  - File đã bẩn lúc bắt đầu run được so với trạng thái lúc đó.
+  - Comment chuyển giữa các file thì triệt tiêu nhau; comment chép từ file khác mà file kia vẫn giữ thì tính là mới; comment chỉ dính lại hay tách ra thì không đếm.
+  - Path có dấu cách hay tiếng Việt cũng được kiểm.
+- **Không tự nới được.**
+  - G8 có thêm luật ngoài run:
+    - Edit/Write không được làm profile hỏng (JSON sai, sai schema) hay nới `comments`;
+    - Bash không được ghi profile hay install manifest (redirect, kể cả `cat <<EOF > …`; `tee`, `cp`/`mv`/`rm`/`ln`, `sed -i`, `git checkout|restore … -- profile`, `--output=`, `sort -o`, `curl -o`, `tar -x`, `bash -c`), kể cả khi đường dẫn có dấu nháy hay `$(pwd)` chen giữa. `git restore --staged` và `git reset -- profile` vẫn được. Edit/Write qua symlink trỏ tới profile hay thư mục `.fe-delivery` được xét như sửa profile. Đọc và `git add`/`git commit`/`git push` vẫn thoải mái. Trước đây ngoài run Bash sửa được profile;
+    - agent không tự chạy `fe uninstall` được, trừ `--dry-run`.
+  - G8 so với profile trên đĩa, nên thay đổi chưa commit của người dùng không làm agent bị chặn khi sửa khoá khác. Edit có `old_string` không khớp profile, kể cả sau khi chuẩn hoá dấu nháy và CRLF, bị chặn.
+  - Khi profile đã track, cấu hình `comments` có hiệu lực khi đã commit; trước đó hook áp mức chặt hơn giữa profile trên đĩa và profile ở `HEAD`. Profile ở `HEAD` được cache theo commit, đọc HEAD từ thư mục git mà không gọi `git`; ghi cache không được (sandbox) thì bỏ qua.
+  - Repo đã cài mà profile bị xoá hoặc hỏng: G11 chạy ở mức chặt hơn giữa mặc định và profile ở `HEAD`, hook zone vẫn đóng, G8 chặn tạo lại profile lỏng hơn profile ở `HEAD` (hay mặc định) và chặn Bash ghi profile hay đụng hook zone, và đầu phiên báo profile bị thiếu.
+  - **Sửa lỗi G8 có từ trước:** `cat <<EOF > .fe-delivery/profile.json` lọt qua G8 trong run, vì phần dòng sau heredoc bị bỏ khi tách heredoc.
+  - Edit/Write vào hook zone bị chặn (G5), kể cả qua symlink; trước đây chỉ Bash bị chặn.
+- **PostToolUse của Bash** gộp mọi phản hồi: một lệnh vừa để lại comment ngữ cảnh (mức `block`) vừa đổi nhánh thì vẫn làm mới graph ở nền.
+- **Sửa lỗi P1:** câu trả lời dạng text chỉ được đọc ngay sau đúng câu hỏi. Một câu hỏi gate có chứa `"="Approve"` không còn biến "Reject" thành "Approve".
+- **Report** có mục `## Comments added`: comment ngữ cảnh lên trước, rồi comment nhắc lại code, kèm cụm bị bắt, rồi tới các comment mới khác. `fe run status --json` có trường `comments` (`added`, `context_count`, `context`, `repeats_count`, `repeats`).
+- **Profile:**
+  - `comments.enforce` nhận `off`, `warn` hoặc `block`, mặc định `warn`.
+  - `comments.ignore` là glob cho code sinh tự động. Template ghi `*.gen.ts`, `**/generated/**`, `**/__generated__/**`.
+  - `fe-setup` hỏi cả hai.
+- **Hướng dẫn cho agent.** Skill `fe-deliver` có mục "Comments" với bảng ví dụ "thay vì … thì viết …". Đầu phiên và khối `CLAUDE.md` nhắc cùng nội dung.
+- **Comment cũ không phải yêu cầu.** Conductor, `fe-intake` và `fe-reviewer` được dặn đánh giá code theo spec, ticket và người dùng, không theo comment. `fe-reviewer` báo comment mới mà người đọc không cần (ngữ cảnh, nhắc lại code, sai so với code), gồm cả loại hook không bắt được, và không báo comment nói bất biến, đơn vị hay sự thật lâu dài.
+- **Đầu phiên** nhắc luật comment cho mọi repo đã cài. Repo cài từ bản cũ không được cập nhật khối `CLAUDE.md`, nên dòng nhắc này thay cho khối đó. Khối `CLAUDE.md` cho repo cài mới có thêm hai dòng.
+- **Quá trình thiết kế.**
+  - Bản đầu chặn theo cụm từ. Kiểm độc lập vòng 1 cho thấy comment kể lể lọt, đổi một chữ là qua, và scanner có nhiều chỗ mù.
+  - Bản thứ hai bắt người dùng duyệt từng comment. Vòng 2 và 3 kiểm cơ chế này, và tìm ra nhiều lỗ trong scanner, lớp Bash, G5, G6, G8 và profile.
+  - Người dùng chốt hạn chế cách viết thay vì duyệt, rồi chốt tiếp: không chặn cực đoan, hướng agent viết comment smart. Cơ chế duyệt được gỡ, mức mặc định thành `warn`, nhóm "lý do" thu hẹp về lý do của quyết định, thêm bộ dò "nhắc lại code" và lời nhắc cách sửa theo từng loại. Mọi bản vá cho scanner, lớp Bash, G5, G8 và profile được giữ, kèm test.
+  - Vòng 4 bị dừng giữa chừng khi đổi thiết kế.
+  - Vòng 5 kiểm bản "smart". Kết quả: chính sách đúng ý, nhưng bộ dò lọt comment chia nhiều dòng và comment kể việc, bắt nhầm "instead of", "we" và động từ đầu câu dùng làm tính từ; lời nhắc giấu comment thứ 6 trở đi; G8 chặn nhầm khi người dùng có thay đổi chưa commit, và bỏ qua dấu nháy cong; mức `block` đã commit không giữ khi profile mất; lệnh Bash bị G11 chặn thì không làm mới graph. Tất cả đã sửa, kèm test.
+  - Vòng 6 xác nhận 10 lỗi của vòng 5 đã sửa (lỗi profile bị mất sửa một phần), và tìm ra lỗi mới do chính bản sửa: gộp đoạn đổ comment cũ cho agent khi agent xoá dòng code giữa hai comment; `fe` crash khi không ghi được cache trong sandbox; lệnh git có redirect ghi được vào profile; bộ dò kể việc bảo xoá comment có ích; còn bắt nhầm vài mô tả hành vi; CRLF; lời nhắc trích phần chữ cũ; cụm mới lẩn được nếu comment cũ có sẵn chữ đó; thiếu luật cho tham chiếu Spec Kit. Tất cả đã sửa, kèm test, trừ lớp Bash khi thiếu profile (ghi vào giới hạn).
+  - Vòng 7 xác nhận các lỗi vòng 6, và tìm ra: ở mức `block`, đổi nhánh sang commit có sẵn đổ comment của đồng đội cho agent; agent "lách" qua comment cũ (đổi số liệu trong câu có trích dẫn, đổi `TODO` này lấy `TODO` khác, cắt `TODO` trần từ comment dài); chép comment ngữ cảnh có sẵn không bị nhắc; G8 ngoài run chặn nhầm lệnh đọc (`2>&1`, `||`, `ls`, `test -f`, `node -e`, `git -c`, `git push`) nhưng lọt `--output=`, `sort -o` và đường dẫn có dấu nháy chen giữa; comment quá dài bị đổ chữ cũ cho agent; report chỉ trích mảnh vụn; thiếu profile thì agent tạo lại được profile lỏng hơn; vài tham chiếu còn lọt và vài câu kỹ thuật bị bắt nhầm. Tất cả đã sửa, kèm test.
+  - Vòng 8 xác nhận 7 lỗi vòng 7 đã sửa, lỗi chép comment từ file khác sửa một phần (lúc Edit vẫn chưa nhắc). Vòng này tìm ra:
+    - câu có trích dẫn xuống dòng sang dòng mở đầu bằng từ viết tắt (`API`, `NFC`) bị tách đôi, nên đổi số liệu ở dòng sau không bị nhắc;
+    - `git commit --amend` trong Bash giấu comment;
+    - vài lỗ G8 cần cố ý: `-o` dính liền đường dẫn, `$(pwd)`, `curl -o`, `tar`, script heredoc (phần đọc script sau đó bị bỏ, xem trên), symlink;
+    - chặn nhầm `git restore --staged`;
+    - chèn code vào giữa đoạn cũ có dòng ngắn bị nhắc;
+    - vài cụm còn lọt và vài câu kỹ thuật bị bắt nhầm.
+
+    Tất cả đã sửa, kèm test. Những việc mức `block` còn chặn nhầm (đổi tên định danh trong câu có trích dẫn, chuyển hàm kèm comment ngữ cảnh ngắn) được ghi vào giới hạn.
+  - Vòng 9 (kiểm nhanh) xác nhận các bản sửa vòng 8 đứng vững. Vòng này tìm ra:
+    - ở mức `block`, chuyển sang commit có sẵn rồi commit trong cùng lệnh giấu comment của agent, và thêm `git merge` không làm gì vào lệnh thì lệnh được bỏ qua (cả lớp Bash này sau đó bị bỏ, xem trên);
+    - dòng mới mở đầu bằng từ viết tắt ngay dưới một dòng trích dẫn không có dấu chấm bị ghép vào câu trích dẫn;
+    - G8 lọt `curl -so`, `wget -qO`, `ln -s "$(pwd)/.fe-delivery"`, và chặn nhầm `git restore -S`, `git reset -- profile`, script đọc profile rồi ghi ra file khác;
+    - vài cụm bộ dò còn lọt hay bắt nhầm.
+
+    Tất cả đã sửa, kèm test.
+  - Một phiên Claude Code thật (bản sao store-web, plugin nạp bằng `--plugin-dir`) xác nhận lời nhắc G11 tới được model: model trích nguyên văn lời nhắc khi báo lại.
+  - Vòng 10 kiểm phần sửa theo dữ liệu dùng thật, có chạy lại mọi lệnh từng bị chặn và mọi lệnh từng được cho qua trong transcript cũ. Phần lõi đúng. Vòng này tìm ra:
+    - `fe run end` có thể vượt timeout 2 phút của Bash;
+    - `fe report` hỏng sau khi run kết thúc;
+    - `fe profile suggest --write` ghi được vào profile;
+    - Stop không còn nhắc kết thúc run;
+    - vài dạng `git branch`/`git tag` chỉ liệt kê bị coi là ghi;
+    - `fe run end` không chạy lại check vừa fail, và chạy check cả khi run chắc chắn chưa kết thúc được;
+    - `fe stats` không đếm lần bị chặn ngoài run;
+    - phân loại MCP chỉ xét động từ đầu tên;
+    - vài con số trong CHANGELOG sai hoặc nói quá.
+
+    Tất cả đã sửa, kèm test.
+  - Vòng 11 xác nhận cả 10 lỗi vòng 10 đã sửa, và chạy lại 47.149 lệnh Bash và MCP thật qua toàn bộ hook PreToolUse: không lệnh nào của subagent bị chặn mới, 1.468 lần chặn cũ giờ cho qua và đều là lệnh đọc. Vòng này tìm ra, và đã sửa kèm test:
+    - `pnpm format:check` (và `lint:format`, `check-format`) bị coi là ghi;
+    - `fe run end` không chạy lại một check đã pass rồi fail mà không có sửa đổi ở giữa;
+    - `mcp__github__pull_request_read` và `weave_get_tool_run_output` bị coi là ghi; giờ từ đầu tiên có nghĩa trong tên công cụ quyết định;
+    - G8 chặn ghi vào `.fe-delivery/` của một clone khác dưới `/tmp`;
+    - `tmp=$(mktemp) && git diff > "$tmp"` và `cd "$TMPDIR"` bị coi là ghi vào repo.
+  - **Sửa ma sát có từ 0.4.3** (vòng 11 tìm ra trong transcript):
+    - G5 chặn cả `claude --version`, `claude mcp list` và heredoc có chữ "Claude Code" như thân PR hay commit, hay JSON cho `fe intake save`. Giờ G5 chỉ chặn mở phiên lồng nhau và lệnh đổi plugin, MCP hay config; heredoc là dữ liệu không bị đọc như lệnh.
+    - Gỡ hay tắt fe-delivery bằng `claude plugin` vẫn bị chặn, vì đó là tắt guard.
+- **Đo trên comment có sẵn** (chỉ đọc; đơn vị là comment sau khi gộp đoạn):
+  - portal: 542/4.898 comment bị coi là ngữ cảnh (phần lớn node Figma, `FR-…`/`AC…`, `§…`, ticket `NB-…`, "on purpose", "trước đây"), 2 nhắc lại code;
+  - store-web: 456/1.186 ngữ cảnh (phần lớn `spec 00N`, `FR-…`, `contract §…`, `Review #N`), 0 nhắc lại code;
+  - backoffice: 1.733/9.198 ngữ cảnh (phần lớn `§…`, `(D…)`, `(new)`, `prd L…`/`uic L…`), 68 nhắc lại code, chủ yếu nhãn trên hằng số, trường và JSX (`// Column widths` trên `COLUMN_WIDTH: 150`).
+
+  Trên mẫu ngẫu nhiên, comment bị nhắc là ngữ cảnh đúng 38/40 (portal), 40/40 (store-web), 45/45 (backoffice). Các trường hợp bắt nhầm tìm thấy đã được sửa, ví dụ "do" tiếng Việt mang nghĩa "bởi", "voucher not used yet", "the reason field", "one row per ticket", `BCP-47`, "fails … instead of overwriting", "so we key by both", "Added items show a badge", `Format: date-time` trên một trường, "lý do" dùng như danh từ, "prd" chỉ môi trường production.
+- **Hiệu năng trên bản clone của portal** (mức `warn`, trung vị, tính cả khoảng 35 ms khởi động Node): Edit không comment 57 ms (0.4.3: 38 ms); Edit thêm `TODO` 109 ms (0.4.3: 39 ms), vì phải tra commit gốc; PostToolUse trong run với 50 file đổi 189 ms (0.4.3: 115 ms). Đọc profile ở `HEAD` từ cache mất 0,2 ms thay vì 5,5 ms cho mỗi lần gọi hook. Một dòng 2,7 MB trong file bệnh lý quét mất 22 ms.
+- **Giới hạn:** bộ dò là heuristic theo câu chữ, đủ để sửa thói quen của agent, không chặn được agent cố tình lách.
+  - Comment ngữ cảnh không có cụm nào trong danh sách thì lọt, phần đó do `fe-reviewer`.
+  - Nhãn chia mục ngắn có thể bị nhắc là nhắc lại code.
+  - Câu lệnh kể việc dùng từ khác code (`// Close modal` trên `setOpen(false)`) và phần lớn câu kể việc tiếng Việt không bị nhắc.
+  - Comment viết qua Bash ngoài run không được xét.
+  - Lúc Edit, comment chép từ file khác (từ 12 ký tự) không được nhắc; report của run vẫn đếm.
+  - Sửa chính tả trong câu cũ có trích dẫn cũng bị nhắc.
+  - Ở mức `block`, đổi tên định danh trích trong câu cũ có trích dẫn, hay chuyển hàm kèm comment ngữ cảnh ngắn sang file khác, bị chặn lúc Edit. Mức nên dùng là `warn`.
+  - `git clean -fdx` xoá `.fe-delivery/` ở repo để thư mục này ngoài git (như portal); lỗi này có từ trước.
+  - Câu có trích dẫn xuống dòng sang dòng mở đầu bằng một từ viết hoa thường (`// Pages of 20 items`) bị coi là câu mới.
+  - Hook chỉ thấy lệnh ghi qua chính câu lệnh: script nội tuyến (`node -e`, `python -c`, heredoc), script chạy từ file, `cd` rồi ghi, đường dẫn ghép từ biến, `tar -xzf x.tgz` hay `unzip x.zip` không nêu đường dẫn thì không thấy. Profile ở `HEAD` là chốt chặn, trừ repo để `.fe-delivery/` ngoài git.
+  - `//` trong chữ của JSX bị coi là comment.
+  - File lớn hơn 2 MB không được kiểm.
+  - Ghi vào hook zone hay xoá profile bằng Bash, với đường dẫn ghép từ biến, chỉ bị sandbox chặn.
+- **Test:** 117 test unit (0.4.3: 81), thêm `comments.test.mjs` và `stats.test.mjs`. Test G8 cũ "ngoài run Bash sửa được profile" được đổi theo luật mới, kèm các ca đọc phải qua và ghi phải bị chặn; test subagent chỉ-đọc có thêm các lệnh đọc từng bị chặn nhầm.
+
 ## v0.4.3 — 2026-11-23
 
 Dấu độ mới của graph nay giống nhau dù tính trong hay ngoài sandbox của Claude Code.

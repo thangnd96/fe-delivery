@@ -86,7 +86,9 @@ test('fe CLI command recognition rejects chaining and substitution', () => {
 
 test('bash guard: nested claude, workflow engine, bypass flag, hook zone', () => {
   assert.ok(bashViolation('claude -p "/fe-approve"'));
-  assert.ok(bashViolation('cd x && claude --version'));
+  assert.ok(bashViolation('cd x && claude -p hi'));
+  assert.equal(bashViolation('cd x && claude --version'), null, 'looking is fine');
+  assert.match(bashViolation('claude plugin disable fe-delivery@piloth-marketplace'), /user's call/);
   assert.ok(bashViolation('FOO=1 npx @anthropic-ai/claude-code -p hi'));
   assert.ok(bashViolation('specify workflow run speckit'));
   assert.ok(bashViolation('specify workflow resume abc --input verdict=approve'));

@@ -9,15 +9,17 @@
 //      pilothify's own git hooks cover some of these, not stash/reset/restore, and none run in
 //      a linked worktree; the update waits on pilothify's lock, so a hook rebuild is not doubled
 //      into a race. fe's checkpoints wait for it before they read the graph.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, realpathSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { graphFile } from '../lib/freshness.mjs';
 import { GATE_MARKER_RE } from '../lib/gates.mjs';
-import { addContext, block } from '../lib/io.mjs';
+import { addContext, block, mergeFeedback } from '../lib/io.mjs';
 import { pluginRoot } from '../lib/paths.mjs';
 import { enforceLevel } from '../lib/pilothify.mjs';
+import { writeReport } from '../lib/report.mjs';
+import { SUMMARY_DIR, runRecord } from '../lib/stats.mjs';
 import { endConditions, initHookState, loadRun, refreshDiff } from '../lib/run.mjs';
 import { validate, loadSchema } from '../lib/schema.mjs';
 import { programOf, simpleCommands } from '../lib/shell.mjs';
@@ -93,6 +95,12 @@ function answerFor(input, question) {
     return resp.answers[question];
   }
   const text = typeof resp === 'string' ? resp : JSON.stringify(resp ?? '');
+  const exact = text.indexOf(`"${question}"="`);
+  if (exact >= 0) {
+    const m = text.slice(exact + question.length + 4).match(/^((?:[^"\\]|\\.)*)"/);
+    if (m) return m[1];
+  }
+  if (question.includes('"')) return null;
   const marker = question.match(GATE_MARKER_RE)?.[0];
   const re = /"((?:[^"\\]|\\.)*)"="((?:[^"\\]|\\.)*)"/g;
   let m;
@@ -137,6 +145,18 @@ function samePath(a, b) {
     return realpathSync(a) === realpathSync(b);
   } catch {
     return a === b;
+  }
+}
+
+// Team statistics: the ended run's summary (no source text), written for the developer to commit.
+function shareSummary(ctx, runId) {
+  try {
+    const name = spawnSync('git', ['config', 'user.name'], { cwd: ctx.root, encoding: 'utf8', timeout: 3000 }).stdout?.trim() || null;
+    const record = { ...runRecord(ctx.key, runId), repo: basename(ctx.root), author: name };
+    mkdirSync(join(ctx.root, SUMMARY_DIR), { recursive: true });
+    writeFileSync(join(ctx.root, SUMMARY_DIR, `${runId}.json`), `${JSON.stringify(record, null, 2)}\n`);
+  } catch {
+    // A summary that cannot be written leaves the run ended; `fe stats` still reads this machine.
   }
 }
 
@@ -188,6 +208,8 @@ function handleTrailers(input, ctx) {
       const runId = ctx.activeRunId;
       if (!runId || data?.run_id !== runId) continue;
       refreshDiff(ctx, runId);
+      // The report is derived: written here with the evidence this command just recorded.
+      writeReport(ctx, loadRun(ctx, runId));
       const missing = endConditions(ctx, loadRun(ctx, runId));
       if (missing.length) {
         appendEvent(ctx.key, runId, { type: 'run-end-refused', missing });
@@ -195,6 +217,8 @@ function handleTrailers(input, ctx) {
       } else {
         clearActiveRun(ctx.key, ctx.root);
         appendEvent(ctx.key, runId, { type: 'run-ended' });
+        if (ctx.profile?.team?.share_summaries) shareSummary(ctx, runId);
+        feedback = addContext('PostToolUse', `fe-delivery: run ${runId} ended. The report is at ${loadRun(ctx, runId).a.report}; \`fe report\` prints it. Summarise it for the user.`);
       }
     }
   }
@@ -208,9 +232,7 @@ export function onPostToolUse(input, ctx) {
     recordGateAnswers(input, ctx);
     return null;
   }
-  let feedback = null;
-  if (tool === 'Bash') feedback = handleTrailers(input, ctx);
   if ((tool === 'Bash' || EDIT_TOOLS.has(tool)) && ctx.activeRunId) refreshDiff(ctx, ctx.activeRunId);
-  if (tool === 'Bash' && !feedback) feedback = afterGitCommand(input, ctx);
-  return feedback;
+  if (tool !== 'Bash') return null;
+  return mergeFeedback(handleTrailers(input, ctx), afterGitCommand(input, ctx));
 }
