@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 import { commentsLevel, describeHits, quoteComment } from './comments.mjs';
 import { graphFreshness, short } from './freshness.mjs';
 import { enforceLevel } from './pilothify.mjs';
-import { endConditions, gatesFor, stopAfter } from './run.mjs';
+import { after, endConditions, gatesFor, stopAfter } from './run.mjs';
 import { readEvents } from './state.mjs';
 
 // The run's graph use: refreshes (from the fe CLI), queries and early searches (seen by the
@@ -141,6 +141,16 @@ export function buildReport(ctx, r) {
   out.push('## Evidence (measured by scripts)');
   out.push(table(['level', 'kind', 'command', 'exit', 'status', 'sha', 'finished'],
     r.evidence.map((e) => [e.level, e.kind, e.command, e.exit_code, e.status, (e.git_sha || '').slice(0, 10), e.finished_at])));
+  const uiSmoke = r.evidence.filter((e) => e.kind === 'ui_smoke');
+  if (uiSmoke.length) {
+    const last = uiSmoke[uiSmoke.length - 1];
+    out.push('## UI check (measured by checks.ui_smoke)');
+    out.push(`- Latest: **${last.status}** (exit ${last.exit_code ?? '?'}) at ${last.finished_at}; ${uiSmoke.length} run(s) in this delivery.`);
+    if (last.status !== 'pass' && r.claims.some((c) => c.level === 'L2' && c.status === 'pass' && after(c.at, last.finished_at))) {
+      out.push('- The UI check failed; the L2 result is the fe-verifier pass below.');
+    }
+    out.push('');
+  }
   out.push('## UI / visual checks (reported by the agent)');
   out.push(table(['level', 'kind', 'status', 'viewport', 'reason', 'artifacts'],
     r.claims.map((x) => [x.level, x.kind, x.status, x.viewport, x.reason, (x.artifacts || []).join(' ')])));
@@ -154,6 +164,11 @@ export function buildReport(ctx, r) {
   out.push(...graphLines(graphSummary(ctx, r, events)));
   out.push('', '## Guard events');
   out.push(denies.length ? denies.map((d) => `- ${d.at} ${d.reason}`).join('\n') : '_none_');
+  const readOnlyWrites = events.filter((e) => e.type === 'read-only-agent-changed-tree');
+  if (readOnlyWrites.length) {
+    out.push('', '**The working tree changed while a read-only agent ran a command** (that agent, or the user editing at the same time):');
+    out.push(readOnlyWrites.map((e) => `- ${e.at} ${e.agent}: ${(e.paths || []).join(', ') || 'files'}`).join('\n'));
+  }
   out.push('', '## External writes');
   out.push('fe-delivery performed none. Pushes, MRs and Jira/Figma writes go through Claude Code ask prompts and are listed by the agent below if the user approved any.');
   out.push('');

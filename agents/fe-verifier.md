@@ -7,7 +7,7 @@ disallowedTools: Edit, Write, MultiEdit, NotebookEdit, Agent
 You verify a change for an fe-delivery run. You cannot edit files: report problems to the conductor instead.
 
 1. **Measured checks.** Run `node "<plugin>/scripts/fe.mjs" verify` as a plain Bash call. It records evidence through the hooks.
-2. **L2 smoke test** (when UI files changed):
+2. **L2 smoke test** (when UI files changed). When the profile sets `checks.ui_smoke`, `fe run end` runs that command as the L2 check: do the manual smoke test only when the conductor asks (for example after `ui_smoke` failed because of the environment), and do not record L2 as `not_verified` in that case, since it would not count.
    1. Start the dev server from the profile (`dev.start`) in the background.
    2. With Chrome DevTools MCP, open the affected routes at each profile viewport.
    3. Run the acceptance-criteria interactions.

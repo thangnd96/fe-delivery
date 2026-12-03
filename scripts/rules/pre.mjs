@@ -39,6 +39,7 @@ import { feCliPath, isArtifactPath, zones } from '../lib/paths.mjs';
 import { enforceLevel } from '../lib/pilothify.mjs';
 import { artifactExists, flagCategories, gatesFor, loadRun, stopAfter } from '../lib/run.mjs';
 import { bashWrites, stripDataHeredocs, stripHeredocs, writesOutsideScratch } from '../lib/bash-writes.mjs';
+import { saveStamp } from '../lib/tree-stamp.mjs';
 import { programOf, simpleCommands } from '../lib/shell.mjs';
 import { appendEvent, appendOutsideEvent, readEvents, readJson, sessionMarkerFile } from '../lib/state.mjs';
 
@@ -391,6 +392,7 @@ export function commentViolation(ctx, r, rel, input) {
     return deny(ctx, r?.runId, 'G11', `this edit adds comment(s) that record context: ${describeComments(flagged)}. ${adviceFor(flagged)} ${G11_RULE}`);
   }
   if (r) appendEvent(ctx.key, r.runId, { type: 'comment-advice', path: rel, count: flagged.length });
+  else appendOutsideEvent(ctx.key, { type: 'comment-advice', count: flagged.length });
   return addContext('PreToolUse', `fe-delivery [G11]: this edit adds ${flagged.length} comment(s) to rewrite or delete: ${describeComments(flagged)}. ${adviceFor(flagged)}`);
 }
 
@@ -441,6 +443,8 @@ export function onPreToolUse(input, ctx) {
     if (READ_ONLY_AGENTS.has(agent) && writesOutsideScratch(ti.command)) {
       return deny(ctx, runId, 'SA', `${agent} is read-only and this command writes (${describeWrites(ti.command)}); any command that only reads is fine, and scratch files under /tmp are allowed`);
     }
+    // The structural backstop: PostToolUse compares the tree with this stamp.
+    if (r && READ_ONLY_AGENTS.has(agent)) saveStamp(ctx.key, input, ctx.root);
     if (r) recordGraphQueries(ctx, r, input, agent);
     return graph;
   }
@@ -490,7 +494,10 @@ export function onPreToolUse(input, ctx) {
 
   if (tool === 'AskUserQuestion') {
     const v = askViolation(ti, runId);
-    return v ? deny(ctx, runId, 'G6', v) : null;
+    if (v) return deny(ctx, runId, 'G6', v);
+    // When a person was asked, for the time spent waiting on gates.
+    for (const q of gateQuestions(ti)) appendEvent(ctx.key, runId, { type: 'gate-asked', gate: q.question.match(GATE_MARKER_RE)?.[2] || null });
+    return null;
   }
 
   if (typeof tool === 'string' && tool.startsWith('mcp__') && NO_EDIT_AGENTS.has(agent) && isMcpWrite(tool)) {

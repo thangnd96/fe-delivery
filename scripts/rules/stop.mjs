@@ -29,7 +29,10 @@ export function onStop(input, ctx) {
   appendEvent(ctx.key, runId, { type: 'stop-blocked', missing });
   return block(
     `run ${runId} has changes but is not deliverable yet. Missing: ${missing.join('; ')}. `
-      + 'Run `fe run end`: it runs the checks that lack fresh evidence and writes the report. Record the L2 UI check first when the UI changed '
-      + '(fe-verifier, or `fe evidence add --level L2 … --status not_verified --reason …`). Or tell the user clearly that the run is still in progress and what remains.',
+      + (ctx.profile?.checks?.ui_smoke
+        ? 'Run `fe run end`: it runs the checks that lack fresh evidence, checks.ui_smoke included when the UI changed, and writes the report. '
+        : 'Run `fe run end`: it runs the checks that lack fresh evidence and writes the report. Record the L2 UI check first when the UI changed '
+          + '(fe-verifier, or `fe evidence add --level L2 … --status not_verified --reason …`). ')
+      + 'Or tell the user clearly that the run is still in progress and what remains.',
   );
 }

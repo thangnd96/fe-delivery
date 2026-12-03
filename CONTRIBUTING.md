@@ -39,4 +39,7 @@ Không bao giờ tự merge PR do `speckit-update` mở. `upstream-canary` chỉ
 Plugin cần ít nhất hai người bảo trì hiểu hook và Spec Kit, để không phụ thuộc vào một người. Người mới nên bắt đầu từ:
 - `scripts/rules/pre.mjs` (các luật trước khi agent dùng công cụ);
 - `scripts/lib/bash-writes.mjs` (cách nhận ra lệnh ghi);
-- `scripts/lib/stats.mjs` (đo giá trị và ma sát).
+- `scripts/lib/stats.mjs` (đo giá trị và ma sát);
+- `scripts/lib/comment-scan.mjs` (tìm comment trong file), `comment-detect.mjs` (bộ dò G11), `comments.mjs` (comment mới của một edit hay một run).
+
+Đợt thử với đồng đội ([docs/PILOT.md](docs/PILOT.md)) là cách nhanh nhất để có người bảo trì thứ hai.

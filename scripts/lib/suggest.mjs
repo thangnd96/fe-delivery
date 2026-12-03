@@ -29,6 +29,10 @@ const SCRIPT_NAMES = {
   test: ['test:run', 'test:ci', 'test:unit', 'test'],
   build: ['build'],
 };
+// A UI test that runs to the end on its own, recognised by what the script runs, not its name:
+// `vitest --ui`, `cypress open` or `playwright test --ui` start an interactive tool and never exit.
+const UI_TEST = /\b(?:playwright\s+test|test-storybook|cypress\s+run|wdio\s+run|testcafe)\b/;
+const INTERACTIVE = /(?:\s--ui\b|\s--watch\b|\bwatch\b|\bcypress\s+open\b|\s--headed\b|\s--debug\b|\s--live\b)/;
 const DEV_URLS = [['@rspack/cli', 'http://localhost:8080'], ['next', 'http://localhost:3000'], ['astro', 'http://localhost:4321'], ['@sveltejs/kit', 'http://localhost:5173'], ['vite', 'http://localhost:5173'], ['react-scripts', 'http://localhost:3000'], ['@rsbuild/core', 'http://localhost:3000'], ['webpack-dev-server', 'http://localhost:8080']];
 
 // Spec Kit item ids and standards that look like ticket keys.
@@ -56,6 +60,8 @@ export function suggestProfile(root, template, compat = {}) {
     checks[kind] = name ? run(pm, name) : null;
   }
   if (checks.test && /\bvitest\b(?!.*\brun\b)/.test(scripts[SCRIPT_NAMES.test.find((n) => scripts[n])] || '')) checks.test = `${checks.test}${pm === 'npm' ? ' --' : ''} --run`;
+  const uiScript = Object.keys(scripts).find((n) => UI_TEST.test(scripts[n]) && !INTERACTIVE.test(` ${scripts[n]}`));
+  checks.ui_smoke = uiScript ? run(pm, uiScript) : null;
   const deps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
   const devScript = scripts.dev || scripts.start || '';
   const port = devScript.match(/(?:\bPORT=|--port[= ])(\d{2,5})/)?.[1];
@@ -79,7 +85,10 @@ export function suggestProfile(root, template, compat = {}) {
   profile.comments = { enforce: 'warn', ignore };
   if (compat.speckit?.tested || compat.pilothify?.tested) profile.versions = { speckit: compat.speckit?.tested, pilothify: compat.pilothify?.tested };
   const notes = [
-    ...Object.entries(checks).filter(([, v]) => !v).map(([k]) => `no "${k}" script found: checks.${k} is null`),
+    ...Object.entries(checks).filter(([k, v]) => !v && k !== 'ui_smoke').map(([k]) => `no "${k}" script found: checks.${k} is null`),
+    checks.ui_smoke
+      ? `checks.ui_smoke runs ${checks.ui_smoke} as the L2 UI check when the UI changed; it needs the dev server or a build the script starts itself (check it)`
+      : 'no UI test script found (e2e, playwright, storybook test): L2 stays with the fe-verifier; set checks.ui_smoke when the repository has one',
     ...(profile.jira.project_keys.length ? [] : ['no ticket keys found in history: jira.project_keys is empty (ask the user)']),
     ...(url ? [] : ['dev server URL not recognised: set dev.url']),
     ...(url && !port ? [`dev.url ${url} is ${framework[0]}'s default port; check it (a host app or proxy may serve the page elsewhere)`] : []),

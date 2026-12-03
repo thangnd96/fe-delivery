@@ -105,7 +105,7 @@ The repository is in shadow mode (profile `rollout.mode`), or the user asked for
 
 ## 7. Verify, review, report
 1. Run `fe verify`, then fix failures and run it again. A failing check is recorded as a failure: the run stays INCOMPLETE until the latest run of each check passes. If a check also fails on the base commit, say so in the summary; do not change the profile or the check to make it pass (`[G8]`). `fe verify` also brings the graph up to the code you wrote.
-2. For UI changes, use the **fe-verifier** subagent (L2 smoke test, L3 Figma comparison). It records results with `fe evidence add`.
+2. For UI changes, the L2 result comes from the profile's `checks.ui_smoke` when it is set (`fe run end` runs it), or else from the **fe-verifier** subagent (L2 smoke test, L3 Figma comparison), which records results with `fe evidence add`. Use the fe-verifier for the L3 Figma comparison in either case.
 3. Use the **fe-reviewer** subagent for an independent review. It needs a graph that matches the working tree, so its `pilothify affected` sees the new code. If you edited files after the last `fe verify`, run `fe graph ensure` first. While the graph is stale the launch is refused (`[G10]`, `block`) or flagged (`warn`). Fix the correctness findings and remove the comments it flags, then run `fe verify` again.
 4. Run `fe run end`. It runs the checks that have no result since your last edit, the hooks record them and write the report, and the run ends, or the hook lists what is still missing (a failing check, the L2 result, a gate). Fix that and run `fe run end` again.
 5. Summarise for the user from the report (`fe report` prints it): status, evidence, gaps, and the instructions found in sources that were not followed.

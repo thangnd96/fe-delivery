@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // fe — the CLI the fe-deliver conductor runs (inside the Bash sandbox). It writes only the
 // agent zone (~/.fe-delivery/agent) and prints FE_* trailers that hooks turn into hook-zone state.
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { repoContext } from './lib/context.mjs';
@@ -20,7 +20,7 @@ import {
   describeGitHooks, describeRefresh, enforceLevel, ensureGraph, gitHooksState, installGitHooks, recordGraphWarnings, uninstallGitHooks,
 } from './lib/pilothify.mjs';
 import { graphSummary, writeReport } from './lib/report.mjs';
-import { SUMMARY_DIR, inPeriod, localRecords, outsideDenials, statsMarkdown, summarize, teamRecords } from './lib/stats.mjs';
+import { SUMMARY_DIR, inPeriod, localRecords, outsideEvents, statsMarkdown, summarize, teamRecords } from './lib/stats.mjs';
 import { suggestProfile } from './lib/suggest.mjs';
 import { after, applyRunProfile, endConditions, gatesFor, loadRun, stopAfter } from './lib/run.mjs';
 import { validateNamed } from './lib/schema.mjs';
@@ -216,7 +216,7 @@ const CHECK_CONDITION = /^(?:fresh evidence for|a passing) "/;
 // record that evidence, write the report, and end the run or list what is missing. When something
 // other than a check is missing (a gate, the classification, the L2 result), no check runs: the
 // run could not end anyway.
-function runEnd() {
+async function runEnd() {
   const ctx = ctxOrFail();
   const r = runOrFail(ctx);
   // The next task starts from a graph that matches this working tree.
@@ -227,12 +227,14 @@ function runEnd() {
     console.log(`Not running the checks: the run cannot end until these are done:\n- ${blocking.join('\n- ')}`);
   } else if (r.diff?.total_files && stopAfter(ctx, r).value !== 'plan') {
     // A check whose latest result since the last edit is not a pass runs again (as endConditions judges it).
-    const stale = checkPlan(ctx.profile, ['L0', 'L1'])
+    // ui_smoke runs only while L2 is still missing (a fe-verifier pass already settles it).
+    const l2Missing = r.diff.ui_changed && endConditions(ctx, r).some((m) => /"ui_smoke"/.test(m));
+    const stale = checkPlan(ctx.profile, l2Missing ? ['L0', 'L1', 'L2'] : ['L0', 'L1'])
       .filter(([, kind]) => r.evidence.filter((e) => e.kind === kind && after(e.finished_at, lastEdit)).pop()?.status !== 'pass');
     if (stale.length) {
       console.log(`Running the checks without a passing result since the last edit: ${stale.map(([, kind]) => kind).join(', ')}.`);
       const before = treeState(ctx, r);
-      runChecks(ctx, r, stale);
+      await runChecks(ctx, r, stale);
       const now = treeState(ctx, r);
       if (before && now && before.fingerprint !== now.fingerprint) {
         const touched = [...new Set([...before.files.keys(), ...now.files.keys()])].filter((p) => before.files.get(p) !== now.files.get(p));
@@ -288,7 +290,8 @@ function intakeSave(o) {
     for (const p of problems) console.log(`warning: ${p}`);
     recordGraphWarnings(ctx.key, r.runId, 'intake', problems);
   }
-  writeJson(r.a.intake, data);
+  // When the intake was first saved, for the time-by-phase statistics.
+  writeJson(r.a.intake, { ...data, first_saved_at: readJson(r.a.intake, {})?.first_saved_at || new Date().toISOString() });
   const blocking = (data.open_questions || []).filter((q) => q.blocking).length;
   console.log(`Intake saved (${data.requirements.length} requirements, ${blocking} blocking questions, ${data.instructions_found_not_followed.length} instructions ignored).`);
 }
@@ -412,26 +415,79 @@ function checkPlan(profile, levels) {
   const plan = [];
   if (levels.includes('L0')) for (const k of ['typecheck', 'lint', 'build']) if (checks[k]) plan.push(['L0', k, checks[k]]);
   if (levels.includes('L1') && checks.test) plan.push(['L1', 'test', checks.test]);
+  if (levels.includes('L2') && checks.ui_smoke) plan.push(['L2', 'ui_smoke', checks.ui_smoke]);
   return plan;
 }
 
 // Runs each check and prints its evidence trailer, which the hooks record.
-function runChecks(ctx, r, plan) {
+// A check that never exits (a watch mode, an interactive runner) fails after this long
+// (profile checks_timeout_seconds), and one fe call runs checks for at most CALL_BUDGET_S, so it
+// fits in a 10-minute Bash call: a check the budget cannot fit is left for the next call.
+const CHECK_TIMEOUT_S = 540;
+const CALL_BUDGET_S = Number(process.env.FE_CHECKS_CALL_BUDGET_S) > 0 ? Number(process.env.FE_CHECKS_CALL_BUDGET_S) : 560;
+
+// Runs one check in its own process group; on timeout the whole group (dev server, browsers) is
+// killed, and whatever the check left running in the background is stopped when it exits.
+function runCheck(command, cwd, limitMs) {
+  return new Promise((done) => {
+    let out = '';
+    const keep = (d) => {
+      out += d;
+      if (out.length > 4_000_000) out = out.slice(-2_000_000);
+    };
+    const child = spawn(command, { cwd, shell: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
+    const group = (signal) => {
+      try {
+        process.kill(process.platform === 'win32' ? child.pid : -child.pid, signal);
+      } catch {
+        // already gone
+      }
+    };
+    child.stdout.on('data', keep);
+    child.stderr.on('data', keep);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      group('SIGKILL');
+    }, limitMs);
+    child.on('error', (e) => {
+      clearTimeout(timer);
+      done({ code: 1, output: `${out}${e.message}`, timedOut: false });
+    });
+    child.on('exit', (code) => {
+      clearTimeout(timer);
+      group('SIGTERM');
+      child.stdout.destroy();
+      child.stderr.destroy();
+      done({ code: typeof code === 'number' && !timedOut ? code : 1, output: out, timedOut });
+    });
+  });
+}
+
+// Runs each check and prints its evidence trailer, which the hooks record.
+async function runChecks(ctx, r, plan) {
+  const limit = Number(ctx.profile.checks_timeout_seconds) > 0 ? Number(ctx.profile.checks_timeout_seconds) : CHECK_TIMEOUT_S;
+  const deadline = Date.now() + CALL_BUDGET_S * 1000;
   for (const [level, kind, command] of plan) {
+    const left = deadline - Date.now();
+    if (left < 5000) {
+      console.log(`[${level}] ${kind}: not run (this call used its ${CALL_BUDGET_S} s; run \`fe verify --levels ${level}\` or \`fe run end\` again)`);
+      continue;
+    }
+    const allowed = Math.min(limit * 1000, left);
     const started = new Date().toISOString();
-    const res = spawnSync(command, { cwd: ctx.root, shell: true, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    const res = await runCheck(command, ctx.root, allowed);
     const finished = new Date().toISOString();
-    const code = typeof res.status === 'number' ? res.status : 1;
-    const output = `${res.stdout || ''}${res.stderr || ''}`;
-    console.log(`[${level}] ${kind}: ${code === 0 ? 'pass' : 'FAIL'} (${command}, exit ${code})`);
-    if (code !== 0) console.log(output.split('\n').slice(-30).join('\n'));
+    const output = `${res.output}${res.timedOut ? `\n(fe: stopped after ${Math.round(allowed / 1000)} s; a check must exit on its own, not watch or wait for input)` : ''}`;
+    console.log(`[${level}] ${kind}: ${res.code === 0 ? 'pass' : 'FAIL'} (${command}, exit ${res.code}${res.timedOut ? ', timed out' : ''})`);
+    if (res.code !== 0) console.log(output.split('\n').slice(-30).join('\n'));
     console.log(trailer('EVIDENCE', {
       run_id: r.runId,
       level,
       kind,
       command,
-      exit_code: code,
-      status: code === 0 ? 'pass' : 'fail',
+      exit_code: res.code,
+      status: res.code === 0 ? 'pass' : 'fail',
       git_sha: head(ctx.root) || 'unknown',
       started_at: started,
       finished_at: finished,
@@ -440,7 +496,7 @@ function runChecks(ctx, r, plan) {
   }
 }
 
-function verify(o) {
+async function verify(o) {
   const ctx = ctxOrFail();
   const r = runOrFail(ctx);
   // The graph takes in the code written so far, for the fe-reviewer's `pilothify affected`.
@@ -448,7 +504,7 @@ function verify(o) {
   const levels = list(o.levels).length ? list(o.levels) : ['L0', 'L1'];
   const plan = checkPlan(ctx.profile, levels);
   if (plan.length === 0) console.log('No checks configured for the requested levels.');
-  runChecks(ctx, r, plan);
+  await runChecks(ctx, r, plan);
 }
 
 function evidenceAdd(o) {
@@ -608,7 +664,7 @@ function stats(o) {
     if (!records.length) fail(`no run summaries in ${SUMMARY_DIR}; set team.share_summaries in the profile and commit the summaries runs write`);
   } else records = localRecords(ctx?.key, { all: Boolean(o.all) });
   records = records.filter((r) => inPeriod(r, period));
-  const outside = o.team ? [] : outsideDenials(ctx?.key, { all: Boolean(o.all) }).filter((e) => inPeriod({ started_at: e.at }, period));
+  const outside = o.team ? [] : outsideEvents(ctx?.key, { all: Boolean(o.all) }).filter((e) => inPeriod({ started_at: e.at }, period));
   const s = summarize(records, outside);
   if (o.json) {
     console.log(JSON.stringify({ period, ...s }, null, 2));
@@ -780,11 +836,11 @@ const cmd = [a0, a1].filter(Boolean).join(' ');
 switch (true) {
   case cmd === 'run start': runStart(o); break;
   case cmd === 'run status': runStatus(o); break;
-  case cmd === 'run end': runEnd(o); break;
+  case cmd === 'run end': await runEnd(o); break;
   case cmd === 'intake save': intakeSave(o); break;
   case a0 === 'classify': classify(o); break;
   case cmd === 'gate question': gateQuestion(o); break;
-  case a0 === 'verify': verify(o); break;
+  case a0 === 'verify': await verify(o); break;
   case cmd === 'evidence add': evidenceAdd(o); break;
   case a0 === 'report': report(o); break;
   case cmd === 'graph ensure': graphEnsure(o); break;

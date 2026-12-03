@@ -58,7 +58,13 @@ fe stats --since 2026-11-24 --until 2026-12-07
 fe stats --team          # summaries the team committed (profile team.share_summaries)
 ```
 
-The "guard cost" section shows denials per run by rule. A rule that mostly denies harmless work is a bug to fix, not a cost for developers to carry. See [CONTRIBUTING.md](CONTRIBUTING.md) (Vietnamese).
+It also splits each run's time by phase (intake, planning, building, checks, waiting on people) and shows a rework signal: bug runs that changed source files a delivered run had changed in the previous 14 days. The "guard cost" section shows denials per run by rule. A rule that mostly denies harmless work is a bug to fix, not a cost for developers to carry. See [CONTRIBUTING.md](CONTRIBUTING.md) (Vietnamese).
+
+## UI checks and a backstop for read-only agents
+
+Set `checks.ui_smoke` in the profile to a UI test command (Playwright, Storybook test runner): when a run changes the UI, `fe run end` runs it and a pass is the L2 evidence, with no manual fe-verifier step. In a run, if the working tree changes while `fe-intake` or `fe-reviewer` runs a Bash command, the agent is told and the report lists it, whatever the command's text showed.
+
+To trial the plugin with a teammate, see [docs/PILOT.md](docs/PILOT.md) (Vietnamese).
 
 ## Requirements and limits
 

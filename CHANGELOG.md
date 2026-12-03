@@ -1,5 +1,41 @@
 # Changelog
 
+## v0.6.0 — 2026-12-03
+
+Một chủ đề: đo được giá trị và bớt ma sát còn lại. Bản này nhỏ hơn 0.5.0 có chủ ý.
+
+- **Kiểm UI tự động (`checks.ui_smoke`).** Thiếu kết quả L2 là lý do lớn nhất còn giữ Stop: khoảng 3/4 số lần trong dữ liệu dùng thật. Khi profile đặt `checks.ui_smoke` (Playwright, Storybook test runner, Cypress `run`) và run đổi giao diện mà L2 còn thiếu, `fe run end` chạy lệnh này; kết quả pass là bằng chứng L2 đo được, không cần `fe-verifier` làm tay.
+  - Một kết quả fail của `fe-verifier` luôn chặn. Một lần `ui_smoke` fail chỉ được vượt qua bằng một pass của `fe-verifier`, không bằng `not_verified`. Report ghi rõ khi L2 lấy từ `fe-verifier` sau một lần `ui_smoke` fail.
+  - Mỗi check chạy trong một nhóm tiến trình riêng và bị dừng cả nhóm (kể cả server và trình duyệt nó mở), rồi tính là fail, sau `checks_timeout_seconds` (mặc định 540 giây). Một lệnh `fe verify` hay `fe run end` chạy check trong tối đa 560 giây, để vừa một lệnh Bash 10 phút; check không còn đủ thời gian thì để lại cho lần gọi sau.
+  - Khi đã đặt `ui_smoke`, `not_verified` của `fe-verifier` không đủ cho L2, nên không còn bỏ qua được `ui_smoke`.
+  - `fe profile suggest` gợi ý lệnh theo nội dung script, bỏ qua script mở công cụ tương tác (`vitest --ui`, `cypress open`).
+  - `fe stats` tách kết quả L2 của `fe-verifier` và của `ui_smoke`.
+- **Thời gian theo giai đoạn.** `fe stats` chia thời gian mỗi run thành intake, lập plan (tới lần sửa mã nguồn đầu tiên), code, check, và thời gian chờ người trả lời gate. Hook ghi lúc hỏi gate và lúc sửa mã nguồn lần đầu, `fe intake save` ghi lúc lưu intake lần đầu; nhiều gate hỏi cùng lúc chỉ tính một lần chờ. Run cũ chỉ có thời gian check.
+- **Đo được G11.** `fe stats` đếm lời nhắc comment trong và ngoài run, và số comment ngữ cảnh còn lại trong diff lúc kết thúc.
+- **Tín hiệu làm lại.** `fe stats` đếm run sửa bug (đã kết thúc, có đổi mã nguồn) đụng lại file mã nguồn mà một run vừa giao trong cùng repo đã đổi trong 14 ngày trước. Đây là tín hiệu để xem, không phải bằng chứng có lỗi.
+  - Bản đầu tính cả tài liệu và changelog, ra 26/26 run sửa bug trên dữ liệu thật, vô nghĩa. Giờ chỉ tính file mã nguồn (bỏ test, tài liệu, JSON, file cấu hình, script) và chỉ so trong cùng repo: ra 14/25.
+  - Phần lớn các ca trùng là vòng sửa trên cùng ticket trong vài giờ sau khi giao. Đó là làm lại thật, nhưng chưa có mốc so sánh nên con số chưa nói gì về chất lượng của fe-delivery.
+- **Lưới an toàn cấu trúc cho subagent chỉ-đọc.** Trong run, hook chụp trạng thái cây làm việc ngay trước mỗi lệnh Bash của `fe-intake` hay `fe-reviewer`, rồi so sau lệnh. Nếu có file đổi trong lúc lệnh chạy, agent được báo ngay và report liệt kê lại; thay đổi có trước lệnh không bị tính. Cách này bắt được cả lệnh ghi mà phân tích câu lệnh không thấy (`node scripts/gen.mjs`, `pnpm build` ghi file được track). Report ghi "trong lúc agent chạy lệnh", vì thay đổi có thể do người dùng sửa cùng lúc.
+- **Dễ bảo trì hơn.** `comments.mjs` (1.053 dòng) được tách thành `comment-scan.mjs` (tìm comment), `comment-detect.mjs` (bộ dò) và `comments.mjs` (comment mới của một edit hay một run, 375 dòng).
+- **`docs/PILOT.md`.** Đợt thử 1–2 tuần với một đồng đội: chuẩn bị, bốn chỉ số xem mỗi tuần kèm mục tiêu, và cách mời người bảo trì thứ hai.
+- **Chưa giải được bằng code:** chứng minh giá trị so với làm không có fe-delivery, hiệu quả thật của G11, và có thêm người dùng và người bảo trì. Bản này thêm công cụ đo và tài liệu dùng thử; phần còn lại cần thời gian dùng thật và cần người.
+- **Kiểm độc lập (vòng 12)** xác nhận các tính năng đo không làm hỏng dữ liệu cũ, và bộ dò comment cho kết quả giống hệt 0.5.0 trên 15.700 comment thật sau khi tách module. Vòng này tìm ra, và đã sửa kèm test:
+  - `ui_smoke` không bao giờ thoát làm treo `fe run end`;
+  - `fe profile suggest` gợi ý sai lệnh ở 2/3 repo thật;
+  - quy tắc L2 để `not_verified` hay một lần `ui_smoke` pass vượt qua một lần fail;
+  - tín hiệu làm lại so khác repo;
+  - thời gian chờ bị cộng trùng, và thời gian intake lấy từ thời điểm sửa file;
+  - lưới an toàn quy cho agent cả thay đổi có trước lệnh;
+  - Stop vẫn nhắc `fe-verifier` khi đã có `ui_smoke`.
+- **Kiểm độc lập (vòng 13)** xác nhận 6 lỗi vòng 12 đã sửa; chạy lại 47.149 lệnh thật không đổi kết quả, không lệnh nào của subagent bị chặn mới. Vòng này tìm ra, và đã sửa kèm test:
+  - tổng thời gian các check có thể vượt giới hạn 10 phút của một lệnh Bash;
+  - hết giờ chỉ dừng shell, tiến trình con vẫn chạy;
+  - `not_verified` ghi trước `fe run end` làm `ui_smoke` không bao giờ chạy;
+  - lưới an toàn bảo subagent chỉ-đọc tự hoàn tác, việc nó không làm được;
+  - hai con số fail trong `fe stats` lệch nhau;
+  - thông báo bảo "sửa UI" khi check bị dừng vì chạy quá lâu.
+- **Test:** 125 test unit.
+
 ## v0.5.0 — 2026-12-03
 
 Agent comment quá vô tội vạ: nhắc lại code, kể việc vừa làm, ghi ticket và lý do. Comment ghi ngữ cảnh về sau thành tư liệu để agent biện minh cho cách làm sai. Bản này hướng agent viết comment **smart**: ít, comment nào cũng đáng đọc, nói về code như hiện tại. Mặc định hook không chặn comment; nó nhắc ngay lúc agent viết, kèm cách sửa.

@@ -168,9 +168,9 @@ Khi git lỗi, hoặc vượt giới hạn 1.000 mục, fingerprint là `null` v
 ## Đo giá trị và ma sát: `fe stats`
 
 `fe stats` tổng hợp từ bản ghi run trên máy (hoặc của cả team, xem dưới), theo ba nhóm:
-- **đã giao:** số run, tier, Jira key, file và dòng đã đổi, thời gian mỗi run, số lần người duyệt gate;
-- **bắt được trước review:** kết quả check, kiểm UI (L2), so Figma (L3), và số lỗi được phát hiện rồi sửa trước khi run kết thúc;
-- **chi phí của guard:** số lần bị chặn theo từng luật trên mỗi run, số lần Stop bị giữ, lời nhắc comment.
+- **đã giao:** số run, tier, Jira key, file và dòng đã đổi, số lần người duyệt gate, thời gian mỗi run và theo từng giai đoạn (intake, lập plan, code, check, chờ người trả lời gate);
+- **bắt được trước review:** kết quả check, kiểm UI (L2), so Figma (L3), số kết quả fail được ghi lại rồi sửa trước khi run kết thúc, và tín hiệu làm lại: run sửa bug đụng lại file mã nguồn mà một run vừa giao đã đổi trong 14 ngày trước (tín hiệu để xem, không phải bằng chứng có lỗi);
+- **chi phí của guard:** số lần bị chặn theo từng luật trên mỗi run và ngoài run, số lần Stop bị giữ, số lời nhắc comment (G11) trong và ngoài run, và số comment ngữ cảnh còn lại trong diff lúc kết thúc.
 
 ```text
 fe stats                          # repo này, trên máy này
@@ -182,9 +182,26 @@ fe stats --json
 
 Bản markdown gửi thẳng cho lead được. Nhóm "chi phí của guard" là thước đo để giữ plugin không thành gánh nặng: luật nào chặn nhiều mà toàn chặn nhầm thì phải sửa luật, không bắt developer chịu.
 
+### Kiểm UI tự động
+
+Đặt `checks.ui_smoke` trong profile là một lệnh test UI tự chạy tới hết (Playwright, Storybook test runner, Cypress `run`). Khi run đổi giao diện mà L2 còn thiếu, `fe run end` chạy lệnh này, và kết quả pass được tính là bằng chứng L2, không cần `fe-verifier` làm tay.
+- Một kết quả fail của `fe-verifier` luôn chặn kết thúc run. Khi đã đặt `ui_smoke`, chỉ một lần `ui_smoke` pass hoặc một kết quả pass của `fe-verifier` (khi lỗi do môi trường, không do UI) mới đủ cho L2; `not_verified` thì không.
+- Mỗi check chạy trong một nhóm tiến trình riêng, bị dừng cả nhóm (kể cả server và trình duyệt nó mở) và tính là fail sau `checks_timeout_seconds` (mặc định 540 giây). Một lệnh không bao giờ thoát (chế độ watch, `--ui`) không treo được `fe run end`, và thông báo nói rõ là check bị dừng vì chạy quá lâu.
+- Một lệnh `fe verify` hay `fe run end` chạy check trong tối đa 560 giây, để vừa một lệnh Bash 10 phút (`timeout: 600000`). Check không còn đủ thời gian thì để lại cho lần gọi sau, kèm hướng dẫn.
+- `fe-verifier` vẫn dùng cho phần lệnh không bao phủ, và cho so Figma (L3).
+- `fe profile suggest` gợi ý lệnh này theo nội dung script (`playwright test`, `test-storybook`, `cypress run`), không theo tên, và bỏ qua script mở công cụ tương tác (`--ui`, `open`, `watch`).
+
+### Lưới an toàn cho subagent chỉ-đọc
+
+Trong run, ngay trước mỗi lệnh Bash của `fe-intake` hay `fe-reviewer`, hook chụp trạng thái cây làm việc (các file git báo là đổi hay chưa track, kèm cỡ và thời điểm sửa; bỏ file bị ignore và thư mục của plugin). Sau lệnh, hook so lại. Nếu có file đổi trong lúc lệnh chạy, agent được báo ngay, kể cả khi câu lệnh không cho thấy là ghi (`node scripts/gen.mjs`), và report liệt kê lại. Thay đổi có trước lệnh không bị tính. Thay đổi có thể do người dùng sửa cùng lúc, nên agent được dặn chỉ hoàn tác khi chính lệnh đó gây ra, và report ghi "trong lúc agent chạy lệnh", không quy lỗi.
+
+### Thử với đồng đội
+
+[docs/PILOT.md](docs/PILOT.md): đợt thử 1–2 tuần, các chỉ số cần xem mỗi tuần và mục tiêu cho từng chỉ số.
+
 ### Chế độ team
 
-Đặt `team.share_summaries: true` trong profile: mỗi run kết thúc ghi một summary vào `.fe-delivery/summaries/<run-id>.json`, để commit cùng thay đổi. Repo để `.fe-delivery/` ngoài git (như portal) thì summary không lên được git, nên chế độ team không dùng được ở đó. Summary không chứa mã nguồn: tier, thời gian, kết quả check và kiểm UI, số lần bị chặn, tên tác giả theo `git config user.name`. `fe stats --team` đọc các summary đó để ra báo cáo theo sprint cho cả team. Profile đã commit vào repo là profile chung của team.
+Đặt `team.share_summaries: true` trong profile: mỗi run kết thúc ghi một summary vào `.fe-delivery/summaries/<run-id>.json`, để commit cùng thay đổi. Repo để `.fe-delivery/` ngoài git (như portal) thì summary không lên được git, nên chế độ team không dùng được ở đó. Summary không chứa mã nguồn: tier, thời gian (cả theo giai đoạn), kết quả check và kiểm UI, số lần bị chặn, đường dẫn các file đã đổi (tối đa 200, cho tín hiệu làm lại), tên tác giả theo `git config user.name`. `fe stats --team` đọc các summary đó để ra báo cáo theo sprint cho cả team. Profile đã commit vào repo là profile chung của team.
 
 ## State nằm ngoài repo
 

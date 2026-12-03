@@ -9,7 +9,8 @@
     "typecheck": "pnpm typecheck",
     "lint": "pnpm lint",
     "test": "pnpm test --run",
-    "build": "pnpm build"
+    "build": "pnpm build",
+    "ui_smoke": null
   },
   "dev": { "start": "pnpm dev", "url": "http://localhost:5173", "storybook_url": null },
   "visual_qa": {

@@ -90,6 +90,8 @@ export function refreshDiff(ctx, runId) {
   const prev = readJson(h.diff);
   const changed = !prev || prev.fingerprint !== diff.fingerprint;
   diff.last_edit_at = changed ? new Date().toISOString() : prev.last_edit_at;
+  // When the run first changed product source, for the time-by-phase statistics.
+  diff.first_edit_at = prev?.first_edit_at || (diff.total_files > 0 && changed ? diff.last_edit_at : null);
   writeJson(h.diff, diff);
   return diff;
 }
@@ -125,6 +127,16 @@ export function gatesFor(ctx, r) {
 
 export const after = (iso, ref) => Boolean(iso) && Date.parse(iso) >= Date.parse(ref);
 
+const stoppedForTime = (e) => /\(fe: stopped after \d+ s;/.test(e?.output_excerpt || '');
+
+function uiMissing(checks, auto, claim) {
+  if (claim?.status === 'fail') return 'an L2 UI check that does not fail (the fe-verifier found a problem: fix the UI, then record the check again)';
+  if (auto && stoppedForTime(auto)) return `a passing "ui_smoke" (the latest run was stopped for running too long: make the command exit on its own, no watch or interactive mode, then run \`fe run end\` again)`;
+  if (auto) return `a passing "ui_smoke" (the latest run failed with exit ${auto.exit_code ?? '?'}; fix the UI, then run \`fe run end\` again; if the environment failed, not the UI, a fe-verifier pass also counts)`;
+  if (checks.ui_smoke) return 'fresh evidence for "ui_smoke" (`fe run end` runs it), or an L2 result from the fe-verifier';
+  return 'L2 UI check result (`fe evidence add --level L2 ...`, or not_verified with a reason)';
+}
+
 // Everything that must hold before a run with changes may end (Stop gate and `fe run end`).
 // The report is not one of them: the hook writes it when the run asks to end.
 export function endConditions(ctx, r) {
@@ -150,14 +162,23 @@ export function endConditions(ctx, r) {
     const latest = fresh[fresh.length - 1];
     if (!latest) missing.push(`fresh evidence for "${kind}" (\`fe run end\` runs it)`);
     else if (latest.status !== 'pass') {
-      missing.push(`a passing "${kind}" (the latest run failed with exit ${latest.exit_code ?? '?'}; fix it, then run \`fe verify\` or \`fe run end\` again)`);
+      missing.push(stoppedForTime(latest)
+        ? `a passing "${kind}" (the latest run was stopped for running too long: make the check exit on its own, or raise checks_timeout_seconds by hand)`
+        : `a passing "${kind}" (the latest run failed with exit ${latest.exit_code ?? '?'}; fix it, then run \`fe verify\` or \`fe run end\` again)`);
     }
   }
   if (diff.ui_changed) {
-    const fresh = r.claims.filter((c) => c.level === 'L2' && after(c.at, lastEdit));
-    const latest = fresh[fresh.length - 1];
-    if (!latest) missing.push('L2 UI check result (`fe evidence add --level L2 ...`, or not_verified with a reason)');
-    else if (latest.status === 'fail') missing.push('an L2 UI check that does not fail (fix the UI, then record the check again)');
+    const claim = r.claims.filter((c) => c.level === 'L2' && after(c.at, lastEdit)).pop();
+    // With checks.ui_smoke the L2 result is measured: `fe run end` runs it. A fe-verifier fail always
+    // blocks; a failed ui_smoke is overridden only by a fe-verifier pass (its environment may be at
+    // fault), never by not_verified.
+    const auto = checks.ui_smoke ? r.evidence.filter((e) => e.kind === 'ui_smoke' && after(e.finished_at, lastEdit)).pop() : null;
+    // With ui_smoke configured, only a measured pass or a fe-verifier pass settles L2:
+    // not_verified cannot stand in for a check the repository can run.
+    const ok = claim?.status === 'fail' ? false
+      : checks.ui_smoke ? auto?.status === 'pass' || claim?.status === 'pass'
+        : Boolean(claim);
+    if (!ok) missing.push(uiMissing(checks, auto, claim));
   }
   const budget = budgetExceeded(ctx.profile, r.classification?.tier, diff);
   if (budget) missing.push(`re-classification (diff budget exceeded: ${budget})`);

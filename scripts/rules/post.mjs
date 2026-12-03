@@ -27,7 +27,11 @@ import {
   agentFiles, appendEvent, clearActiveRun, exists, getActiveRunId, hookFiles, readJson, sessionMarkerFile, setActiveRun, writeJson,
 } from '../lib/state.mjs';
 import { bashStdout, isFeCliCommand, parseTrailers } from '../lib/trailers.mjs';
+import { normalizeAgentType } from '../lib/context.mjs';
+import { stampChanges, takeStamp, treeStamp } from '../lib/tree-stamp.mjs';
 import { EDIT_TOOLS, stripHeredocs } from './pre.mjs';
+
+const READ_ONLY_AGENT_TYPES = new Set(['fe-intake', 'fe-reviewer']);
 
 const TREE_CHANGING_GIT = new Set(['checkout', 'switch', 'pull', 'merge', 'rebase', 'reset', 'stash', 'restore', 'cherry-pick', 'revert']);
 const READ_ONLY_STASH = new Set(['list', 'show']);
@@ -225,6 +229,21 @@ function handleTrailers(input, ctx) {
   return feedback;
 }
 
+// The structural backstop for read-only subagents: whatever a command's text showed, if the
+// working tree changed between the stamp PreToolUse took and now, the agent hears so and the run
+// records it (the report lists it). Changes made before the command are not counted.
+function readOnlyChange(input, ctx) {
+  const agent = normalizeAgentType(input.agent_type);
+  if (!READ_ONLY_AGENT_TYPES.has(agent) || input.tool_name !== 'Bash') return null;
+  const before = takeStamp(ctx.key, input);
+  const after = before ? treeStamp(ctx.root) : null;
+  if (!before || !after) return null;
+  const changed = stampChanges(before, after);
+  if (!changed.length) return null;
+  appendEvent(ctx.key, ctx.activeRunId, { type: 'read-only-agent-changed-tree', agent, paths: changed.slice(0, 10) });
+  return block(`${agent} is read-only, but the working tree changed while this command ran (${changed.slice(0, 10).join(', ')}). You cannot restore files yourself: tell the conductor which files changed and whether this command changed them (the user may be editing at the same time).`);
+}
+
 export function onPostToolUse(input, ctx) {
   if (!ctx?.profile) return null;
   const tool = input.tool_name;
@@ -232,7 +251,11 @@ export function onPostToolUse(input, ctx) {
     recordGateAnswers(input, ctx);
     return null;
   }
-  if ((tool === 'Bash' || EDIT_TOOLS.has(tool)) && ctx.activeRunId) refreshDiff(ctx, ctx.activeRunId);
+  let readOnlyWrote = null;
+  if ((tool === 'Bash' || EDIT_TOOLS.has(tool)) && ctx.activeRunId) {
+    readOnlyWrote = readOnlyChange(input, ctx);
+    refreshDiff(ctx, ctx.activeRunId);
+  }
   if (tool !== 'Bash') return null;
-  return mergeFeedback(handleTrailers(input, ctx), afterGitCommand(input, ctx));
+  return mergeFeedback(readOnlyWrote, handleTrailers(input, ctx), afterGitCommand(input, ctx));
 }

@@ -123,6 +123,26 @@ test('G4: the diff budget of the tier blocks further edits', () => {
   no(editPre(sb, 'src/components/Button.tsx'), /\[G4\].*files 4 > 3/);
 });
 
+test('a read-only agent whose command changed the working tree hears so, and the report lists it', () => {
+  const sb = sandbox();
+  startRun(sb);
+  const intake = { agent_type: 'fe-delivery:fe-intake', tool_use_id: 't1' };
+  write(sb, 'src/lib/before.ts', 'export const b = 1;\n');
+  const call = { tool_name: 'Bash', tool_input: { command: 'node scripts/gen.mjs' }, ...intake };
+  assert.equal(hook(sb, 'pre-tool-use', call), null);
+  write(sb, 'src/App.tsx', `${readFileSync(join(sb.repo, 'src/App.tsx'), 'utf8')}// touched\n`);
+  const post = hook(sb, 'post-tool-use', { ...call, tool_response: { stdout: '' } });
+  assert.equal(post?.decision, 'block');
+  assert.match(post.reason, /fe-intake is read-only, but the working tree changed while this command ran \(src\/App\.tsx\)\. You cannot restore files yourself: tell the conductor/);
+  assert.doesNotMatch(post.reason, /before\.ts/, 'a change made before the command is not counted');
+  assert.match(fe(sb, ['report']).out, /changed while a read-only agent ran a command\*\* \(that agent, or the user editing at the same time\):\n- \S+ fe-intake: src\/App\.tsx/);
+  const quiet = { tool_name: 'Bash', tool_input: { command: 'git status' }, agent_type: 'fe-delivery:fe-reviewer', tool_use_id: 't2' };
+  hook(sb, 'pre-tool-use', quiet);
+  assert.equal(hook(sb, 'post-tool-use', { ...quiet, tool_response: { stdout: '' } }), null, 'nothing changed during the call');
+  const main = hook(sb, 'post-tool-use', { tool_name: 'Bash', tool_input: { command: 'echo x' }, tool_response: { stdout: '' } });
+  assert.notEqual(main?.decision, 'block', 'the main session may change the tree');
+});
+
 test('G5 and subagent scoping', () => {
   const sb = sandbox();
   const bash = (command, extra = {}) => hook(sb, 'pre-tool-use', { tool_name: 'Bash', tool_input: { command }, ...extra });

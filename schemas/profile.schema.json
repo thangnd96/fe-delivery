@@ -80,6 +80,13 @@
             "string",
             "null"
           ]
+        },
+        "ui_smoke": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional L2 UI smoke check (for example a Playwright or Storybook test command). When set, `fe run end` runs it when the UI changed, and a pass records the L2 result without the fe-verifier."
         }
       }
     },
@@ -277,6 +284,11 @@
           "type": "boolean"
         }
       }
+    },
+    "checks_timeout_seconds": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Each profile check is stopped (and recorded as a failure) after this many seconds; default 540, so one check fits in a 10-minute Bash call."
     }
   },
   "$defs": {
