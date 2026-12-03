@@ -42,7 +42,7 @@ Run `node "<plugin>/scripts/fe.mjs" profile suggest` for a draft read from the r
   - `block` also denies an edit that adds a context comment and keeps a run from ending while its diff has one. A comment that only repeats the code is still advice. Comments written through Bash outside a run are not checked at either level.
   - `off` checks nothing.
 - `comments.ignore`: globs for generated code (the template has `*.gen.ts`, `**/generated/**`, `**/__generated__/**`). Adapt them to the repository's codegen output.
-- `team.share_summaries`: ask the user. When `true`, each ended run writes a summary without source text (tier, timings, check and UI results, denials, the git author name) to `.fe-delivery/summaries/<run-id>.json`, to commit with the change; `fe stats --team` then reports for the whole team. Default off. It cannot work where `.fe-delivery/` is git-ignored (the summaries never reach git): say so instead of offering it there.
+- `team.share_summaries`: ask the user. When `true`, each ended run writes a summary without source text (plugin version, tier, timings, check and UI results, denials, the git author name) to `.fe-delivery/summaries/<run-id>.json`, to commit with the change; `fe stats --team` then reports for the whole team. Default off. It cannot work where `.fe-delivery/` is git-ignored (the summaries never reach git): say so instead of offering it there.
 - The agent cannot loosen `comments` (G8): the user edits it by hand. When the profile is tracked in git, a change takes effect once committed; until then the hooks apply the stricter of the working-tree and committed profile.
 
 ## 4. Install (writes files and the manifest)

@@ -9,6 +9,7 @@ import { PROFILE_PATH } from './context.mjs';
 import { budgetExceeded, computeDiff, observedRiskCategories } from './diff.mjs';
 import { missingGates, requiredGates } from './gates.mjs';
 import { head, statusPaths } from './git.mjs';
+import { pluginVersion } from './paths.mjs';
 import { agentFiles, hookFiles, readJson, writeJson } from './state.mjs';
 
 export function profileDigest(root) {
@@ -71,6 +72,7 @@ export function initHookState(ctx, runId, sessionId, extra = {}) {
     initial_dirty: statusPaths(ctx.root),
     initial_comments: null,
     started_at: new Date().toISOString(),
+    plugin_version: pluginVersion(),
     session_id: sessionId || null,
     stop_after: extra.stop_after || null,
     stop_after_source: extra.stop_after_source || null,

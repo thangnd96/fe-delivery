@@ -4,6 +4,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { zones } from './paths.mjs';
+import { compare, parse } from './semver.mjs';
 import { agentFiles, hookFiles, outsideEventsFile, readJson } from './state.mjs';
 
 function events(file) {
@@ -85,6 +86,7 @@ export function runRecord(key, runId) {
     repo: key,
     started_at: startedAt,
     ended_at: ended?.at || null,
+    plugin_version: state.plugin_version || null,
     minutes,
     intent: run.intent || null,
     tier: classification?.tier || null,
@@ -158,6 +160,30 @@ const add = (into, from) => {
   return into;
 };
 
+const perRun = (records, n) => (records.length ? +(records.reduce((x, r) => x + n(r), 0) / records.length).toFixed(1) : 0);
+const denialCount = (r) => Object.values(r.denials || {}).reduce((x, y) => x + y, 0);
+
+// Runs started before 0.6.0 carry no version; they are grouped as "unrecorded", listed last.
+// Names that are not X.Y.Z (a hand-edited team summary) sit between releases and "unrecorded".
+function byPluginVersion(records) {
+  const groups = new Map();
+  for (const r of records) {
+    const v = r.plugin_version || 'unrecorded';
+    if (!groups.has(v)) groups.set(v, []);
+    groups.get(v).push(r);
+  }
+  const rank = (v) => (v === 'unrecorded' ? 2 : parse(v) ? 0 : 1);
+  const order = [...groups.keys()].sort((a, b) => rank(a) - rank(b) || (rank(a) === 0 ? compare(b, a) : a.localeCompare(b)));
+  return Object.fromEntries(order.map((v) => {
+    const list = groups.get(v);
+    return [v, {
+      runs: list.length,
+      denials_per_run: perRun(list, denialCount),
+      stop_blocks_per_run: perRun(list, (r) => r.stop_blocks || 0),
+    }];
+  }));
+}
+
 export function inPeriod(record, { since, until }) {
   const at = Date.parse(record.started_at || '');
   if (since && !(at >= Date.parse(since))) return false;
@@ -212,6 +238,7 @@ export function summarize(records, outside = []) {
     failed_checks_before_end: failedPairs,
     denials,
     denials_per_run: records.length ? +(denialTotal / records.length).toFixed(1) : 0,
+    by_plugin_version: byPluginVersion(records),
     denials_outside_runs: count(outside.filter((e) => e.type === 'deny'), (e) => e.rule),
     comment_advice_outside_runs: outside.filter((e) => e.type === 'comment-advice').reduce((n, e) => n + (e.count || 1), 0),
     stop_blocks_per_run: records.length ? +(records.reduce((n, r) => n + r.stop_blocks, 0) / records.length).toFixed(1) : 0,
@@ -232,7 +259,7 @@ export function statsMarkdown(s, { title = 'fe-delivery stats', period = '' } = 
     `- Runs: ${s.runs} (${s.ended} ended, ${s.open} open); changes delivered with evidence: ${s.delivered_changes}.`,
     `- Tiers: ${kv(s.by_tier)}. Intents: ${kv(s.by_intent)}.`,
     ...(Object.keys(s.by_author).length ? [`- Authors: ${kv(s.by_author)}.`] : []),
-    `- Jira keys: ${s.jira_keys}. Files changed: ${s.files_changed}, lines: ${s.loc_changed}.`,
+    `- Jira keys: ${s.jira_keys}. Files changed: ${s.files_changed}.`,
     `- Time per run: median ${s.minutes_median ?? '-'} min, p90 ${s.minutes_p90 ?? '-'} min. By phase (median min): intake ${s.minutes_by_phase.intake ?? '-'}, planning ${s.minutes_by_phase.planning ?? '-'}, building ${s.minutes_by_phase.building ?? '-'}, checks ${s.minutes_by_phase.checks ?? '-'}, waiting on people ${s.minutes_by_phase.waiting_on_people ?? '-'} (part of planning and building).`,
     `- Human gates: ${kv(s.gates)}.`,
     '',
@@ -244,6 +271,7 @@ export function statsMarkdown(s, { title = 'fe-delivery stats', period = '' } = 
     '## Guard cost',
     `- Denials in runs: ${s.denials_per_run} per run (${kv(s.denials)}). Outside runs: ${kv(s.denials_outside_runs)}.`,
     `- Stops held for missing conditions: ${s.stop_blocks_per_run} per run; reminders to end a deliverable run: ${s.stop_reminders_per_run} per run.`,
+    `- By plugin version: ${Object.entries(s.by_plugin_version || {}).map(([v, x]) => `${v === 'unrecorded' ? 'unrecorded (before 0.6.0)' : v}: ${x.runs} run(s), ${x.denials_per_run} denials and ${x.stop_blocks_per_run} stops held per run`).join('; ') || '-'}.`,
     `- Comment advice (G11): ${s.comment_advice} in runs, ${s.comment_advice_outside_runs} outside runs; comments the runs added: ${s.comments_added}, context comments still in the diffs at the end: ${s.context_comments_left}.`,
     '',
   ];

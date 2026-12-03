@@ -58,7 +58,7 @@ fe stats --since 2026-11-24 --until 2026-12-07
 fe stats --team          # summaries the team committed (profile team.share_summaries)
 ```
 
-It also splits each run's time by phase (intake, planning, building, checks, waiting on people) and shows a rework signal: bug runs that changed source files a delivered run had changed in the previous 14 days. The "guard cost" section shows denials per run by rule. A rule that mostly denies harmless work is a bug to fix, not a cost for developers to carry. See [CONTRIBUTING.md](CONTRIBUTING.md) (Vietnamese).
+It also splits each run's time by phase (intake, planning, building, checks, waiting on people) and shows a rework signal: bug runs that changed source files a delivered run had changed in the previous 14 days. The "guard cost" section shows denials per run by rule, and denials and blocked stops per run for each plugin version, so a release can be compared with the one before (runs record their version from 0.6.0 on). A rule that mostly denies harmless work is a bug to fix, not a cost for developers to carry. See [CONTRIBUTING.md](CONTRIBUTING.md) (Vietnamese).
 
 ## UI checks and a backstop for read-only agents
 

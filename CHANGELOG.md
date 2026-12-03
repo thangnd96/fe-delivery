@@ -12,8 +12,13 @@ Một chủ đề: đo được giá trị và bớt ma sát còn lại. Bản n
   - `fe stats` tách kết quả L2 của `fe-verifier` và của `ui_smoke`.
 - **Thời gian theo giai đoạn.** `fe stats` chia thời gian mỗi run thành intake, lập plan (tới lần sửa mã nguồn đầu tiên), code, check, và thời gian chờ người trả lời gate. Hook ghi lúc hỏi gate và lúc sửa mã nguồn lần đầu, `fe intake save` ghi lúc lưu intake lần đầu; nhiều gate hỏi cùng lúc chỉ tính một lần chờ. Run cũ chỉ có thời gian check.
 - **Đo được G11.** `fe stats` đếm lời nhắc comment trong và ngoài run, và số comment ngữ cảnh còn lại trong diff lúc kết thúc.
+- **Ghi phiên bản plugin vào mỗi run.** 0.5.0 chưa từng được phát hành, nên cả 67 run trong dữ liệu thật đều chạy bản 0.4.3 trở về trước. Không có phiên bản trong bản ghi run thì không biết bản sửa ma sát của 0.5.0 và 0.6.0 có tác dụng thật hay không.
+  - Khi `fe run start` thành công, hook ghi `plugin_version` vào state của run; summary của team và report (mục Sources) mang theo phiên bản này.
+  - `fe stats` tách số lần bị chặn và số lần Stop bị giữ mỗi run theo phiên bản, mới nhất trước. Run cũ không có phiên bản được gộp vào nhóm "unrecorded (before 0.6.0)". Trên dữ liệu thật hiện có: 67 run, 13,3 lần bị chặn và 2,2 lần Stop bị giữ mỗi run. Đó là mốc để so với 0.6.0.
+  - Giới hạn: run chạy thẳng từ repo plugin (`--plugin-dir`) ghi số phiên bản đang có trong `plugin.json`, nên run thử của người bảo trì trước khi tăng phiên bản bị gộp chung với run thật của bản đó. Lời nhắc ngoài run không mang phiên bản.
+- **Bỏ số dòng khỏi bản markdown của `fe stats`.** Số dòng không đo được giá trị, và gửi cho lead thì dễ thành thước đo người theo lượng code AI viết. `--json` vẫn có `loc_changed`.
 - **Tín hiệu làm lại.** `fe stats` đếm run sửa bug (đã kết thúc, có đổi mã nguồn) đụng lại file mã nguồn mà một run vừa giao trong cùng repo đã đổi trong 14 ngày trước. Đây là tín hiệu để xem, không phải bằng chứng có lỗi.
-  - Bản đầu tính cả tài liệu và changelog, ra 26/26 run sửa bug trên dữ liệu thật, vô nghĩa. Giờ chỉ tính file mã nguồn (bỏ test, tài liệu, JSON, file cấu hình, script) và chỉ so trong cùng repo: ra 14/25.
+  - Bản đầu tính cả tài liệu và changelog, ra 26/26 run sửa bug trên dữ liệu thật, vô nghĩa. Giờ chỉ tính file mã nguồn (bỏ test, tài liệu, JSON, file cấu hình, script) và chỉ so trong cùng repo: ra 14/26.
   - Phần lớn các ca trùng là vòng sửa trên cùng ticket trong vài giờ sau khi giao. Đó là làm lại thật, nhưng chưa có mốc so sánh nên con số chưa nói gì về chất lượng của fe-delivery.
 - **Lưới an toàn cấu trúc cho subagent chỉ-đọc.** Trong run, hook chụp trạng thái cây làm việc ngay trước mỗi lệnh Bash của `fe-intake` hay `fe-reviewer`, rồi so sau lệnh. Nếu có file đổi trong lúc lệnh chạy, agent được báo ngay và report liệt kê lại; thay đổi có trước lệnh không bị tính. Cách này bắt được cả lệnh ghi mà phân tích câu lệnh không thấy (`node scripts/gen.mjs`, `pnpm build` ghi file được track). Report ghi "trong lúc agent chạy lệnh", vì thay đổi có thể do người dùng sửa cùng lúc.
 - **Dễ bảo trì hơn.** `comments.mjs` (1.053 dòng) được tách thành `comment-scan.mjs` (tìm comment), `comment-detect.mjs` (bộ dò) và `comments.mjs` (comment mới của một edit hay một run, 375 dòng).
@@ -34,7 +39,7 @@ Một chủ đề: đo được giá trị và bớt ma sát còn lại. Bản n
   - lưới an toàn bảo subagent chỉ-đọc tự hoàn tác, việc nó không làm được;
   - hai con số fail trong `fe stats` lệch nhau;
   - thông báo bảo "sửa UI" khi check bị dừng vì chạy quá lâu.
-- **Test:** 125 test unit.
+- **Test:** 126 test unit.
 
 ## v0.5.0 — 2026-12-03
 

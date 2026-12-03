@@ -168,9 +168,9 @@ Khi git lỗi, hoặc vượt giới hạn 1.000 mục, fingerprint là `null` v
 ## Đo giá trị và ma sát: `fe stats`
 
 `fe stats` tổng hợp từ bản ghi run trên máy (hoặc của cả team, xem dưới), theo ba nhóm:
-- **đã giao:** số run, tier, Jira key, file và dòng đã đổi, số lần người duyệt gate, thời gian mỗi run và theo từng giai đoạn (intake, lập plan, code, check, chờ người trả lời gate);
+- **đã giao:** số run, tier, Jira key, số file đã đổi (số dòng chỉ có trong `--json`: nó không đo được giá trị, và dễ thành thước đo người theo lượng code AI viết), số lần người duyệt gate, thời gian mỗi run và theo từng giai đoạn (intake, lập plan, code, check, chờ người trả lời gate);
 - **bắt được trước review:** kết quả check, kiểm UI (L2), so Figma (L3), số kết quả fail được ghi lại rồi sửa trước khi run kết thúc, và tín hiệu làm lại: run sửa bug đụng lại file mã nguồn mà một run vừa giao đã đổi trong 14 ngày trước (tín hiệu để xem, không phải bằng chứng có lỗi);
-- **chi phí của guard:** số lần bị chặn theo từng luật trên mỗi run và ngoài run, số lần Stop bị giữ, số lời nhắc comment (G11) trong và ngoài run, và số comment ngữ cảnh còn lại trong diff lúc kết thúc.
+- **chi phí của guard:** số lần bị chặn theo từng luật trên mỗi run và ngoài run, số lần Stop bị giữ, số lời nhắc comment (G11) trong và ngoài run, và số comment ngữ cảnh còn lại trong diff lúc kết thúc. Số lần bị chặn và Stop bị giữ được tách theo phiên bản plugin, để so một bản phát hành với bản trước. Mỗi run ghi phiên bản plugin từ 0.6.0; run cũ hơn được gộp vào nhóm "unrecorded".
 
 ```text
 fe stats                          # repo này, trên máy này
@@ -201,7 +201,7 @@ Trong run, ngay trước mỗi lệnh Bash của `fe-intake` hay `fe-reviewer`, 
 
 ### Chế độ team
 
-Đặt `team.share_summaries: true` trong profile: mỗi run kết thúc ghi một summary vào `.fe-delivery/summaries/<run-id>.json`, để commit cùng thay đổi. Repo để `.fe-delivery/` ngoài git (như portal) thì summary không lên được git, nên chế độ team không dùng được ở đó. Summary không chứa mã nguồn: tier, thời gian (cả theo giai đoạn), kết quả check và kiểm UI, số lần bị chặn, đường dẫn các file đã đổi (tối đa 200, cho tín hiệu làm lại), tên tác giả theo `git config user.name`. `fe stats --team` đọc các summary đó để ra báo cáo theo sprint cho cả team. Profile đã commit vào repo là profile chung của team.
+Đặt `team.share_summaries: true` trong profile: mỗi run kết thúc ghi một summary vào `.fe-delivery/summaries/<run-id>.json`, để commit cùng thay đổi. Repo để `.fe-delivery/` ngoài git (như portal) thì summary không lên được git, nên chế độ team không dùng được ở đó. Summary không chứa mã nguồn: phiên bản plugin, tier, thời gian (cả theo giai đoạn), kết quả check và kiểm UI, số lần bị chặn, đường dẫn các file đã đổi (tối đa 200, cho tín hiệu làm lại), tên tác giả theo `git config user.name`. `fe stats --team` đọc các summary đó để ra báo cáo theo sprint cho cả team. Profile đã commit vào repo là profile chung của team.
 
 ## State nằm ngoài repo
 

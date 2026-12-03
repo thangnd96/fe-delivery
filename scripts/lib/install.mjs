@@ -11,7 +11,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { pluginRoot } from './paths.mjs';
+import { pluginRoot, pluginVersion } from './paths.mjs';
 
 export const MANIFEST = '.fe-delivery/install-manifest.json';
 export const PROFILE = '.fe-delivery/profile.json';
@@ -90,14 +90,6 @@ function write(root, rel, text) {
 
 function deepEqual(a, b) {
   return JSON.stringify(a) === JSON.stringify(b);
-}
-
-function pluginVersion() {
-  try {
-    return JSON.parse(readFileSync(join(pluginRoot(), '.claude-plugin', 'plugin.json'), 'utf8')).version;
-  } catch {
-    return 'unknown';
-  }
 }
 
 // ---------------- JSON merge (settings.json) ----------------

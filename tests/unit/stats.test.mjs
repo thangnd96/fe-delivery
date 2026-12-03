@@ -41,6 +41,7 @@ test('team summaries: an ended run writes one without source text, and fe stats 
   const summary = JSON.parse(readFileSync(join(dir, name), 'utf8'));
   assert.equal(summary.author, 'test');
   assert.equal(summary.tier, 'trivial');
+  assert.match(summary.plugin_version, /^\d+\.\d+\.\d+/);
   assert.doesNotMatch(JSON.stringify(summary), /export const f/);
   const s = JSON.parse(fe(sb, ['stats', '--team', '--json']).out);
   assert.equal(s.runs, 1);
@@ -144,6 +145,33 @@ test('time by phase, comment advice outside runs, and the rework signal', async 
   const r = summarize([feature, fix, docsOnly, configOnly, otherRepo, open]);
   assert.equal(r.bug_runs, 3, 'ended bug runs that changed product source');
   assert.equal(r.bug_runs_on_recent_changes, 1, 'docs, config files and other repositories do not count');
+});
+
+test('each run records the plugin version; fe stats splits the guard cost by version, newest first', async () => {
+  const sb = sandbox();
+  deliver(sb);
+  const version = JSON.parse(readFileSync(join(FE, '..', '..', '.claude-plugin', 'plugin.json'), 'utf8')).version;
+  const s = JSON.parse(fe(sb, ['stats', '--json']).out);
+  assert.deepEqual(Object.keys(s.by_plugin_version), [version]);
+  assert.equal(s.by_plugin_version[version].runs, 1);
+  const md = fe(sb, ['stats']).out;
+  assert.match(md, new RegExp(`By plugin version: ${version.replace(/\./g, '\\.')}: 1 run\\(s\\), 0 denials`));
+  assert.doesNotMatch(md, /lines:/, 'changed lines are not a headline number');
+  assert.equal(typeof s.loc_changed, 'number', '--json keeps the changed lines');
+  assert.match(fe(sb, ['report']).out, new RegExp(`fe-delivery ${version.replace(/\./g, '\\.')}`));
+
+  const { summarize, statsMarkdown } = await import('../../scripts/lib/stats.mjs');
+  const base = { checks: {}, l2: {}, l3: {}, gates: {}, stop_blocks: 0, files: 1, started_at: '2026-12-01T00:00:00Z', ended_at: '2026-12-01T01:00:00Z' };
+  const old = { ...base, run_id: 'a', denials: { SA: 12 }, stop_blocks: 2 };
+  const v060 = { ...base, run_id: 'b', plugin_version: '0.6.0', denials: { SA: 1 }, stop_blocks: 1 };
+  const v0100 = { ...base, run_id: 'c', plugin_version: '0.10.0', denials: {} };
+  const out = summarize([old, v060, v0100]);
+  assert.deepEqual(Object.keys(out.by_plugin_version), ['0.10.0', '0.6.0', 'unrecorded']);
+  assert.deepEqual(out.by_plugin_version.unrecorded, { runs: 1, denials_per_run: 12, stop_blocks_per_run: 2 });
+  assert.match(statsMarkdown(out), /unrecorded \(before 0\.6\.0\): 1 run\(s\), 12 denials and 2 stops held per run\./);
+  const odd = summarize(['unknown', '0.6.0', 'constructor', '__proto__', '0.10.0'].map((v, i) => ({ ...base, run_id: `o${i}`, denials: {}, plugin_version: v })).concat(old));
+  assert.deepEqual(Object.keys(odd.by_plugin_version), ['0.10.0', '0.6.0', '__proto__', 'constructor', 'unknown', 'unrecorded']);
+  assert.equal(odd.by_plugin_version.constructor.runs, 1);
 });
 
 test('fe profile suggest picks a UI test script for checks.ui_smoke', () => {

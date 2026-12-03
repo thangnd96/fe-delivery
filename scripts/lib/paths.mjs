@@ -2,6 +2,7 @@
 //   agent zone (~/.fe-delivery/agent): written by the fe CLI that the model runs (sandbox allowWrite).
 //   hook zone  (~/.fe-delivery/hook):  written only by hooks; never add it to sandbox allowWrite.
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +15,14 @@ export function pluginRoot() {
   const fromEnv = process.env.CLAUDE_PLUGIN_ROOT;
   if (fromEnv) return resolve(fromEnv);
   return resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+}
+
+export function pluginVersion() {
+  try {
+    return JSON.parse(readFileSync(join(pluginRoot(), '.claude-plugin', 'plugin.json'), 'utf8')).version || 'unknown';
+  } catch {
+    return 'unknown';
+  }
 }
 
 export function feCliPath() {
