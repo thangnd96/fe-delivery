@@ -2,8 +2,8 @@
 # Installs the candidate Spec Kit and the pinned pilothify, runs the deterministic contract
 # tests (no LLM calls) and opens a PR. Never auto-merges. Actions are pinned by tag, like ci.yml.
 # A candidate that fails to install, hangs or breaks a contract gives a PR titled BREAKING; a red
-# run means the bot itself is broken. While its PR is open and BREAKING or behind the base, the bot
-# rebuilds it on the current base every week, unless someone pushed to it. The candidate runs in a
+# run means the bot itself is broken. While its PR is open, the bot re-tests it every week if it is
+# BREAKING and rebuilds it if the base moved, unless someone pushed to it. The candidate runs in a
 # job without write access; the decisions live in .github/scripts/speckit-bot.mjs.
 name: speckit-update
 
@@ -39,6 +39,7 @@ jobs:
       latest: ${{ steps.v.outputs.latest }}
       tested: ${{ steps.v.outputs.tested }}
       pr: ${{ steps.v.outputs.pr }}
+      rebuild: ${{ steps.v.outputs.rebuild }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -79,6 +80,7 @@ jobs:
               skip "PR #$n already tests Spec Kit $latest on the current $GITHUB_REF_NAME."
             fi
             out pr "$n"
+            if [ "$behind" = 0 ]; then out rebuild false; else out rebuild true; fi
           else
             done_pr=$(jq -r '.[0].number // empty' <<< "$prs")
             if [ -n "$done_pr" ] && [ -z "$TARGET" ]; then
@@ -164,6 +166,7 @@ jobs:
       LATEST: ${{ needs.resolve.outputs.latest }}
       OUTCOME: ${{ needs.test.outputs.outcome }}
       PR: ${{ needs.resolve.outputs.pr }}
+      REBUILD: ${{ needs.resolve.outputs.rebuild }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - uses: actions/checkout@v7
@@ -193,13 +196,23 @@ jobs:
             echo "Never auto-merge. After merge: claude plugin tag --push"
           } > "$RUNNER_TEMP/body.md"
 
+      - name: Report this week's result on the open BREAKING PR
+        if: env.PR != '' && env.REBUILD == 'false'
+        run: |
+          gh pr edit "$PR" --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"
+          sha=$(gh pr view "$PR" --json headRefOid --jq .headRefOid)
+          if [ "$OUTCOME" = success ]; then state=success; else state=failure; fi
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${sha}" -f state="$state" -f context=contract \
+            -f description="Spec Kit ${LATEST}: ${OUTCOME}" -f target_url="$RUN_URL"
+
       - name: Open or rebuild the PR and start CI
+        if: env.PR == '' || env.REBUILD == 'true'
         run: |
           branch="chore/speckit-v${LATEST}"
           git switch -C "$branch"
           node .github/scripts/speckit-bot.mjs bump "$LATEST"
           git -c user.email=ci@example.invalid -c user.name=speckit-update commit -am "chore(speckit): test v${LATEST}"
-          # Resolve only lets through a branch with the bot's own commits: left by a closed PR, or an open PR to rebuild.
+          # An open PR reaches here only with the bot's own commits; a closed PR keeps its commits under refs/pull/N/head.
           git push --force -u origin "$branch"
           if [ -n "$PR" ]; then gh pr edit "$PR" --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"
           else gh pr create --base "$GITHUB_REF_NAME" --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"; fi
