@@ -8,12 +8,12 @@ export const BOT_EMAIL = 'ci@example.invalid';
 export const BRANCH_PREFIX = 'chore/speckit-v';
 const PLAIN = /^\d+\.\d+\.\d+$/;
 
-// A patch release keeps the floor, so repos on an older patch get only the pin notice; a new minor resets it.
+// The floor never goes up by itself: repos on an older Spec Kit already get the pin notice, and a higher floor
+// only adds an "outside the range" one. Raise it by hand once fe-delivery needs something newer.
 export function nextRange(range, version) {
   const [maj, min] = parse(version);
   const floor = /^>=(\d+\.\d+\.\d+)\s/.exec(range || '')?.[1];
-  const [fmaj, fmin] = floor ? parse(floor) : [];
-  const keep = floor && fmaj === maj && fmin === min && compare(floor, version) <= 0;
+  const keep = floor && compare(floor, version) <= 0;
   return `>=${keep ? floor : version} <${maj}.${min + 1}.0`;
 }
 
