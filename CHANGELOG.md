@@ -2,6 +2,11 @@
 
 ## Chưa phát hành
 
+- **Spec Kit 1.4.9** (PR #5, từ workflow `speckit-update`): `speckit.tested` 1.4.9, cài `specify-cli==1.4.9`; template profile ghi `versions.speckit` 1.4.9.
+  - Range giữ `>=1.4.3 <1.5.0` ở bản này. PR không đổi code của fe-delivery nên 1.4.3 vẫn chạy như trước, và repo pin 1.4.3 đã được nhắc chạy `/fe-delivery:speckit-upgrade`; nâng mức tối thiểu chỉ thêm dòng "ngoài range" cho cùng một việc.
+  - Phần tới repo đang dùng: skill sinh ra chỉ đổi số phiên bản trong metadata. Thay đổi thật nằm ở bốn script trong `.specify/scripts/bash/`: `spec.md` và `plan.md` mới có ngày thật thay cho `[DATE]` (#5608); `common.sh` đọc `feature_directory` dạng UTF-8 trên Windows (#5594); `markdown_sections.py` bỏ qua comment HTML và BOM khi ghép preset (#5683, #5693).
+  - `specify integration upgrade claude` không `--force` (cách `/fe-delivery:speckit-upgrade` làm) vẫn cập nhật bốn script này khi repo chưa sửa chúng, dù Spec Kit báo "13 shared infrastructure path(s) already exist and were not updated". Đã thử trên một repo 1.4.3: script sau khi nâng giống hệt bản `specify init` 1.4.9.
+  - Test: contract 10/10 với Spec Kit 1.4.9 và pilothify 0.1.7; 126 test unit.
 - **Test không còn để lại thư mục tạm.** Mỗi lần `npm test` để lại khoảng 100 thư mục trong `$TMPDIR`; trên máy người bảo trì đã tích lại 11.726 thư mục. Giờ test unit và contract tạo thư mục tạm qua `tempDir()` trong `tests/helpers.mjs`, và các thư mục này bị xoá khi tiến trình của file test kết thúc. Giới hạn: thư mục tạm vẫn còn lại khi test để một thư mục ở trạng thái chỉ đọc hay không đọc được (hiện không test nào làm vậy), khi lần chạy bị ngắt (Ctrl-C, file bị `--test-timeout` dừng, `abort`), hay khi một file test không thoát được vì còn timer hay socket đang chạy. Một test có tiến trình refresh nền giờ chờ tiến trình đó xong, để nó không tạo lại thư mục sau khi đã dọn.
 
 ## v0.6.0 — 2026-12-03
