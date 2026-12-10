@@ -32,7 +32,7 @@ Theo thứ tự:
 4. Tạo tag `fe-delivery--vX.Y.Z` (`claude plugin tag --push`).
 5. Mở PR lên marketplace.
 
-Không bao giờ tự merge PR do `speckit-update` mở. `upstream-canary` chỉ mở issue khi có gì gãy, không sửa code.
+Không bao giờ tự merge PR do `speckit-update` mở. `upstream-canary` chỉ mở issue khi có gì gãy (và đóng khi xanh lại), không sửa code.
 
 ## Người bảo trì
 

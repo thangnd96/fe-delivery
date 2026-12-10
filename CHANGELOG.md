@@ -2,6 +2,15 @@
 
 ## Chưa phát hành
 
+- **Hai bot hàng tuần chạy không cần người làm tay.** Run đỏ giờ chỉ có nghĩa là chính bot hỏng; Spec Kit hay Claude Code mới làm gãy thì ra PR `BREAKING` hay issue.
+  - `speckit-update` bỏ qua thay vì fail khi PR cho cùng phiên bản đang mở (trước đây lần chạy sau sẽ fail lúc push nhánh), không mở lại PR đã bị đóng (chạy tay với `target_version` để thử lại), và đợi lần sau khi `specify-cli` chưa lên PyPI.
+  - Cài candidate hay dựng fixture lỗi thì ra PR `BREAKING` kèm log, thay vì một run đỏ không có PR.
+  - CI của PR do bot mở trước đây chờ người approve. Giờ bot tự chạy CI qua `workflow_dispatch` và xoá run đang chờ.
+  - Bot đóng các PR Spec Kit cũ hơn mà PR mới thay thế.
+  - Bản patch giữ mức tối thiểu của range, nên repo đang ở patch cũ chỉ thấy thông báo pin; bản minor mới thì đặt lại mức tối thiểu.
+  - `upstream-canary` chạy trên Node ổn định mới nhất thay cho `current`, vốn nay trỏ tới bản alpha của Node 27. Nếu npm vẫn bỏ qua postinstall của Claude Code, bước cài chạy `install.cjs` của gói.
+  - Một job báo cáo cho cả matrix, nên hai bản Node cùng gãy ra một comment chứ không chạy đua tạo hai issue. Issue tự đóng khi canary trên `main` xanh lại.
+  - Action lên bản chạy Node 24 (`checkout@v7`, `setup-node@v7`, `setup-uv@v10.4.2`), hết cảnh báo GitHub bỏ Node 20.
 - **Spec Kit 1.4.9** (PR #5, từ workflow `speckit-update`): `speckit.tested` 1.4.9, cài `specify-cli==1.4.9`; template profile ghi `versions.speckit` 1.4.9.
   - Range giữ `>=1.4.3 <1.5.0` ở bản này. PR không đổi code của fe-delivery nên 1.4.3 vẫn chạy như trước, và repo pin 1.4.3 đã được nhắc chạy `/fe-delivery:speckit-upgrade`; nâng mức tối thiểu chỉ thêm dòng "ngoài range" cho cùng một việc.
   - Phần tới repo đang dùng: skill sinh ra chỉ đổi số phiên bản trong metadata. Thay đổi thật nằm ở bốn script trong `.specify/scripts/bash/`: `spec.md` và `plan.md` mới có ngày thật thay cho `[DATE]` (#5608); `common.sh` đọc `feature_directory` dạng UTF-8 trên Windows (#5594); `markdown_sections.py` bỏ qua comment HTML và BOM khi ghép preset (#5683, #5693).
