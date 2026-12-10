@@ -1,8 +1,9 @@
 # U1 — weekly Spec Kit release detection for fe-delivery.
 # Installs the candidate Spec Kit and the pinned pilothify, runs the deterministic contract
 # tests (no LLM calls) and opens a PR. Never auto-merges. Actions are pinned by tag, like ci.yml.
-# A candidate that fails to install, hangs or breaks a contract gives a PR titled BREAKING, which
-# is tested again every week; a red run means the bot itself is broken. The candidate runs in a
+# A candidate that fails to install, hangs or breaks a contract gives a PR titled BREAKING; a red
+# run means the bot itself is broken. While its PR is open and BREAKING or behind the base, the bot
+# rebuilds it on the current base every week, unless someone pushed to it. The candidate runs in a
 # job without write access; the decisions live in .github/scripts/speckit-bot.mjs.
 name: speckit-update
 
@@ -37,7 +38,7 @@ jobs:
       run: ${{ steps.v.outputs.run }}
       latest: ${{ steps.v.outputs.latest }}
       tested: ${{ steps.v.outputs.tested }}
-      retest_pr: ${{ steps.v.outputs.retest_pr }}
+      pr: ${{ steps.v.outputs.pr }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -54,21 +55,30 @@ jobs:
           skip() { echo "::notice::$1"; out run false; exit 0; }
           tested=$(jq -r .speckit.tested compat/speckit.json)
           if [ -n "$TARGET" ]; then latest="${TARGET#v}"; else
-            latest=$(retry gh api repos/github/spec-kit/releases/latest --jq '.tag_name | ltrimstr("v")'); fi
+            latest=$(retry gh api repos/github/spec-kit/releases/latest --jq '.tag_name | ltrimstr("v")') ||
+              { echo "::error::Could not read the latest Spec Kit release."; exit 1; }
+          fi
           if [ -z "$latest" ] || [ -z "$tested" ]; then echo "::error::Could not read the versions (latest '$latest', tested '$tested')."; exit 1; fi
           out tested "$tested"
           out latest "$latest"
           if ! [[ "$latest" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then skip "Spec Kit $latest is not an X.Y.Z release; test it by hand."; fi
           if [ "$tested" = "$latest" ]; then skip "fe-delivery already tests Spec Kit $latest."; fi
-          if [ -z "$TARGET" ] && [ "$(printf '%s\n' "$tested" "$latest" | sort -V | tail -n 1)" = "$tested" ]; then
-            skip "The latest Spec Kit release ($latest) is older than the tested $tested."
+          if [ "$(printf '%s\n' "$tested" "$latest" | sort -V | tail -n 1)" = "$tested" ]; then
+            skip "Spec Kit $latest is older than the tested $tested."
           fi
-          prs=$(retry gh pr list --state all --head "chore/speckit-v${latest}" --json number,state,title,isCrossRepository \
+          prs=$(retry gh pr list --state all --head "chore/speckit-v${latest}" --json number,state,title,baseRefName,headRefOid,isCrossRepository \
             --jq '[.[] | select(.isCrossRepository | not)]')
-          open=$(jq -r '[.[] | select(.state == "OPEN")][0] // empty | "\(.number) \(.title)"' <<< "$prs")
+          open=$(jq -c '[.[] | select(.state == "OPEN")][0] // empty' <<< "$prs")
           if [ -n "$open" ]; then
-            if [[ "${open#* }" == BREAKING* ]]; then out retest_pr "${open%% *}"
-            else skip "PR #${open%% *} already tests Spec Kit $latest."; fi
+            n=$(jq -r .number <<< "$open")
+            if [ "$(jq -r .baseRefName <<< "$open")" != "$GITHUB_REF_NAME" ]; then skip "PR #$n targets another branch than $GITHUB_REF_NAME."; fi
+            people=$(retry gh pr view "$n" --json commits --jq '[.commits[].authors[].email | select(. != "ci@example.invalid")] | length')
+            if [ "$people" != 0 ]; then skip "Someone pushed to PR #$n, so the bot leaves it to them."; fi
+            behind=$(retry gh api "repos/${GITHUB_REPOSITORY}/compare/${GITHUB_SHA}...$(jq -r .headRefOid <<< "$open")" --jq .behind_by)
+            if [[ "$(jq -r .title <<< "$open")" != BREAKING* ]] && [ "$behind" = 0 ]; then
+              skip "PR #$n already tests Spec Kit $latest on the current $GITHUB_REF_NAME."
+            fi
+            out pr "$n"
           else
             done_pr=$(jq -r '.[0].number // empty' <<< "$prs")
             if [ -n "$done_pr" ] && [ -z "$TARGET" ]; then
@@ -153,7 +163,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       LATEST: ${{ needs.resolve.outputs.latest }}
       OUTCOME: ${{ needs.test.outputs.outcome }}
-      RETEST_PR: ${{ needs.resolve.outputs.retest_pr }}
+      PR: ${{ needs.resolve.outputs.pr }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - uses: actions/checkout@v7
@@ -183,25 +193,16 @@ jobs:
             echo "Never auto-merge. After merge: claude plugin tag --push"
           } > "$RUNNER_TEMP/body.md"
 
-      - name: Update the BREAKING PR with this week's result
-        if: env.RETEST_PR != ''
-        run: |
-          gh pr edit "$RETEST_PR" --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"
-          sha=$(gh pr view "$RETEST_PR" --json headRefOid --jq .headRefOid)
-          if [ "$OUTCOME" = success ]; then state=success; else state=failure; fi
-          gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${sha}" -f state="$state" -f context=contract \
-            -f description="Spec Kit ${LATEST}: ${OUTCOME}" -f target_url="$RUN_URL"
-
-      - name: Open the PR and start CI
-        if: env.RETEST_PR == ''
+      - name: Open or rebuild the PR and start CI
         run: |
           branch="chore/speckit-v${LATEST}"
-          git switch -c "$branch"
+          git switch -C "$branch"
           node .github/scripts/speckit-bot.mjs bump "$LATEST"
           git -c user.email=ci@example.invalid -c user.name=speckit-update commit -am "chore(speckit): test v${LATEST}"
-          # Only a closed PR leaves this branch behind, and the branch is the bot's own.
+          # Resolve only lets through a branch with the bot's own commits: left by a closed PR, or an open PR to rebuild.
           git push --force -u origin "$branch"
-          gh pr create --base "$GITHUB_REF_NAME" --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"
+          if [ -n "$PR" ]; then gh pr edit "$PR" --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"
+          else gh pr create --base "$GITHUB_REF_NAME" --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"; fi
           sha=$(git rev-parse HEAD)
           if [ "$OUTCOME" = success ]; then state=success; else state=failure; fi
           gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${sha}" -f state="$state" -f context=contract \

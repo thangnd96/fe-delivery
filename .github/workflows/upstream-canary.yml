@@ -104,7 +104,7 @@ jobs:
 
       - name: Write the report of a break
         id: report
-        if: ${{ !cancelled() && (steps.install.outcome != 'success' || steps.validate.outcome != 'success' || steps.tests.outcome != 'success' || steps.contract.outcome == 'failure') }}
+        if: ${{ !cancelled() && steps.install.outcome != 'skipped' && (steps.install.outcome != 'success' || steps.validate.outcome != 'success' || steps.tests.outcome != 'success' || steps.contract.outcome == 'failure') }}
         env:
           NODE_LABEL: ${{ matrix.node }}
         run: |
