@@ -5,10 +5,10 @@ import { test } from 'node:test';
 import { BOT_EMAIL, bump, nextRange, stalePrs } from '../../.github/scripts/speckit-bot.mjs';
 import { PLUGIN_ROOT, tempDir } from '../helpers.mjs';
 
-test('speckit-update range: a patch keeps the floor, a new minor or major resets it', () => {
+test('speckit-update range: the floor stays, and the ceiling follows the tested minor', () => {
   assert.equal(nextRange('>=1.4.3 <1.5.0', '1.4.10'), '>=1.4.3 <1.5.0');
-  assert.equal(nextRange('>=1.4.3 <1.5.0', '1.5.0'), '>=1.5.0 <1.6.0');
-  assert.equal(nextRange('>=1.4.3 <1.5.0', '2.0.0'), '>=2.0.0 <2.1.0');
+  assert.equal(nextRange('>=1.4.3 <1.5.0', '1.5.0'), '>=1.4.3 <1.6.0');
+  assert.equal(nextRange('>=1.4.3 <1.6.0', '2.0.0'), '>=1.4.3 <2.1.0');
   assert.equal(nextRange('>=1.4.3 <1.5.0', '1.4.2'), '>=1.4.2 <1.5.0');
   assert.equal(nextRange(undefined, '1.4.9'), '>=1.4.9 <1.5.0');
 });
@@ -23,7 +23,8 @@ test('speckit-update bump: compat and the profile template pin the same version'
   const compat = JSON.parse(readFileSync(join(root, 'compat', 'speckit.json'), 'utf8')).speckit;
   const profile = JSON.parse(readFileSync(join(root, 'templates', 'profile.example.json'), 'utf8'));
   assert.equal(compat.tested, '9.9.0');
-  assert.equal(compat.range, '>=9.9.0 <9.10.0');
+  const floor = JSON.parse(readFileSync(join(PLUGIN_ROOT, 'compat', 'speckit.json'), 'utf8')).speckit.range.split(' ')[0];
+  assert.equal(compat.range, `${floor} <9.10.0`);
   assert.equal(compat.install, 'uv tool install specify-cli==9.9.0');
   assert.equal(profile.versions.speckit, '9.9.0');
   assert.throws(() => bump(root, '9.9.0.post1'), /X\.Y\.Z/);
