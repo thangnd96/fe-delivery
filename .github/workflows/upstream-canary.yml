@@ -1,8 +1,9 @@
 # Weekly canary against the newest Claude Code and Node.js, so a change upstream shows up here
 # before users meet it. The newest Spec Kit is covered by speckit-update.yml. With the repository
 # secret ANTHROPIC_API_KEY it also runs one short real session (Haiku) to check that the hooks still
-# receive what they expect and that their advice still reaches the model. Opens, or comments on,
-# one issue when something breaks; never changes the code. Actions are pinned by tag like ci.yml.
+# receive what they expect and that their advice still reaches the model. A break upstream opens,
+# or comments on, one issue, which closes once everything passes again; the run stays green, so a
+# red run means the canary itself is broken. Never changes the code. Actions are pinned by tag like ci.yml.
 name: upstream-canary
 
 on:
@@ -10,51 +11,76 @@ on:
     - cron: "17 0 * * 3"           # Wednesday 00:17 UTC = 07:17 Asia/Ho_Chi_Minh; avoid :00
   workflow_dispatch:
 
-permissions:
-  contents: read
-  issues: write
+permissions: {}
 
 concurrency:
-  group: upstream-canary
+  group: upstream-canary-${{ github.ref }}
   cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  ISSUE_TITLE: "upstream-canary: break with the newest Claude Code or Node"
 
 jobs:
   canary:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 50
+    permissions:
+      contents: read
     env:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
     strategy:
       fail-fast: false
       matrix:
-        node: [lts/*, current]
+        node: [lts/*, stable]
     steps:
-      - uses: actions/checkout@v4          # pinned by tag, like ci.yml
-      - uses: actions/setup-node@v4        # pinned by tag, like ci.yml
+      - uses: actions/checkout@v7
         with:
-          node-version: ${{ matrix.node }}
+          persist-credentials: false
+
+      - name: Resolve the Node version
+        id: node
+        env:
+          NODE_LABEL: ${{ matrix.node }}
+        run: |
+          # setup-node's "current" now picks Node alpha builds, which users do not run.
+          if [ "$NODE_LABEL" = stable ]; then
+            v=$(curl -fsSL --retry 3 https://nodejs.org/dist/index.json |
+              jq -r '[.[].version | select(contains("-") | not)] | sort_by(ltrimstr("v") | split(".") | map(tonumber)) | last')
+            if ! [[ "$v" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "::error::Could not resolve the newest stable Node ('$v')."; exit 1; fi
+          else v="$NODE_LABEL"; fi
+          echo "version=${v#v}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ steps.node.outputs.version }}
 
       - name: Install the newest Claude Code
         id: install
+        continue-on-error: true
+        timeout-minutes: 10
         run: |
-          set -o pipefail
           node --version | tee "$RUNNER_TEMP/versions.txt"
-          # The npm of Node 27 skips install scripts unless allowed, and Claude Code's postinstall fetches its native binary.
-          npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@latest
+          # Newer npm skips install scripts unless allowed, and Claude Code's postinstall fetches its native binary.
+          npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@latest 2>&1 | tee "$RUNNER_TEMP/install.log"
+          claude --version > /dev/null 2>&1 || node "$(npm root -g)/@anthropic-ai/claude-code/install.cjs" 2>&1 | tee -a "$RUNNER_TEMP/install.log"
           claude --version | tee -a "$RUNNER_TEMP/versions.txt"
 
       - name: Validate the plugin with the newest Claude Code
         id: validate
+        if: steps.install.outcome == 'success'
         continue-on-error: true
-        run: |
-          set -o pipefail
-          claude plugin validate . 2>&1 | tee "$RUNNER_TEMP/validate.log"
+        timeout-minutes: 5
+        run: claude plugin validate . 2>&1 | tee "$RUNNER_TEMP/validate.log"
 
       - name: Unit tests
         id: tests
         continue-on-error: true
+        timeout-minutes: 15
         run: |
-          set -o pipefail
           git config --global user.email ci@example.invalid
           git config --global user.name ci
           npm run check 2>&1 | tee "$RUNNER_TEMP/tests.log"
@@ -62,10 +88,10 @@ jobs:
 
       - name: Hook contract in a real session
         id: contract
-        if: env.ANTHROPIC_API_KEY != ''
+        if: env.ANTHROPIC_API_KEY != '' && steps.install.outcome == 'success'
         continue-on-error: true
+        timeout-minutes: 10
         run: |
-          set -o pipefail
           work="$RUNNER_TEMP/consumer"
           cp -R tests/fixtures/fe-app "$work"
           cd "$work"
@@ -76,20 +102,63 @@ jobs:
             --output-format stream-json --verbose --include-hook-events > "$RUNNER_TEMP/session.jsonl"
           grep -q 'fe-delivery \[G11\]' "$RUNNER_TEMP/session.jsonl"
 
-      - name: Report a break as an issue
-        if: failure() || steps.validate.outcome != 'success' || steps.tests.outcome != 'success' || steps.contract.outcome == 'failure'
+      - name: Write the report of a break
+        id: report
+        if: ${{ !cancelled() && steps.install.outcome != 'skipped' && (steps.install.outcome != 'success' || steps.validate.outcome != 'success' || steps.tests.outcome != 'success' || steps.contract.outcome == 'failure') }}
         env:
-          GH_TOKEN: ${{ github.token }}
           NODE_LABEL: ${{ matrix.node }}
         run: |
-          title="upstream-canary: break with the newest Claude Code or Node"
+          set +e
+          mkdir -p "$RUNNER_TEMP/report"
           {
+            echo "### Node ${NODE_LABEL}"
             echo "Versions:"; echo '```'; cat "$RUNNER_TEMP/versions.txt"; echo '```'
-            echo "Node ${NODE_LABEL}. install: ${{ steps.install.outcome }}, plugin validate: ${{ steps.validate.outcome }}, tests: ${{ steps.tests.outcome }}, hook contract: ${{ steps.contract.outcome }}"
-            echo; echo '```'; tail -n 60 "$RUNNER_TEMP/validate.log" 2>/dev/null; tail -n 80 "$RUNNER_TEMP/tests.log" 2>/dev/null; echo '```'
-            echo; echo "Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-          } > "$RUNNER_TEMP/body.md"
-          existing=$(gh issue list --state open --search "in:title \"${title}\"" --json number --jq '.[0].number')
-          if [ -n "$existing" ]; then gh issue comment "$existing" --body-file "$RUNNER_TEMP/body.md"
-          else gh issue create --title "$title" --body-file "$RUNNER_TEMP/body.md"; fi
-          exit 1
+            echo "install: ${{ steps.install.outcome }}, plugin validate: ${{ steps.validate.outcome }}, tests: ${{ steps.tests.outcome }}, hook contract: ${{ steps.contract.outcome }}"
+            echo; echo '```'
+            for log in install validate tests; do
+              if [ -s "$RUNNER_TEMP/$log.log" ]; then echo "--- $log"; tail -n 60 "$RUNNER_TEMP/$log.log"; fi
+            done
+            echo '```'
+          } > "$RUNNER_TEMP/report/node-${{ strategy.job-index }}.md" 2>&1
+          exit 0
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.report.outcome != 'skipped' }}
+        with:
+          name: canary-report-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/report/
+
+  # One job reports for the whole matrix, so two broken Node versions give one comment, not a race.
+  report:
+    needs: canary
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      CANARY: ${{ needs.canary.result }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          pattern: canary-report-*
+          merge-multiple: true
+          path: reports
+
+      - name: Open, update or close the issue
+        run: |
+          n=$(gh issue list --state open --limit 100 --json number,title --jq 'map(select(.title == env.ISSUE_TITLE))[0].number // empty')
+          if compgen -G "reports/*.md" > /dev/null; then
+            { cat reports/*.md; echo; echo "Run: ${RUN_URL}"; } > body.md
+            if [ "$GITHUB_REF" != refs/heads/main ]; then
+              cat body.md >> "$GITHUB_STEP_SUMMARY"
+              echo "::warning::The canary found a break on ${GITHUB_REF_NAME}; only runs on main update the issue."
+            elif [ -n "$n" ]; then gh issue comment "$n" --body-file body.md
+            else gh issue create --title "$ISSUE_TITLE" --body-file body.md; fi
+          elif [ "$CANARY" = success ] && [ "$GITHUB_REF" = refs/heads/main ] && [ -n "$n" ]; then
+            gh issue close "$n" --comment "The canary passes again: ${RUN_URL}"
+          fi

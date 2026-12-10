@@ -258,6 +258,6 @@ claude plugin validate .
 
 Phát hành: tăng `version` trong `.claude-plugin/plugin.json` và `package.json`, ghi `CHANGELOG.md`, rồi chạy `claude plugin tag --push` để tạo tag `fe-delivery--vX.Y.Z`.
 
-Workflow `.github/workflows/speckit-update.yml` (U1) kiểm Spec Kit mới mỗi tuần và mở PR. Workflow này không bao giờ tự merge. Workflow `upstream-canary.yml` chạy mỗi tuần với Claude Code và Node mới nhất (`claude plugin validate .` và toàn bộ test), và mở issue khi có gì gãy.
+Workflow `.github/workflows/speckit-update.yml` (U1) kiểm Spec Kit mới mỗi tuần và mở PR, tự chạy CI cho PR đó và đóng PR Spec Kit cũ mà nó thay thế. Workflow này không bao giờ tự merge. Workflow `upstream-canary.yml` chạy mỗi tuần với Claude Code mới nhất trên Node LTS và Node ổn định mới nhất (`claude plugin validate .` và toàn bộ test), mở issue khi có gì gãy và đóng issue khi chạy xanh lại.
 
 Trước khi thêm hay sửa luật, đọc [CONTRIBUTING.md](CONTRIBUTING.md): mọi luật mới phải dựa vào dữ liệu dùng thật và tính cả chi phí cho developer.
