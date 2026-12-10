@@ -19,6 +19,7 @@ permissions:
   contents: write
   pull-requests: write
   actions: write
+  statuses: write
 
 concurrency:
   group: speckit-update
@@ -152,9 +153,12 @@ jobs:
           done
 
           # A PR opened with GITHUB_TOKEN gets a CI run that waits for a maintainer's approval.
-          # GITHUB_TOKEN may start workflow_dispatch, so run CI that way and drop the waiting run.
-          gh workflow run ci.yml --ref "$branch"
+          # GITHUB_TOKEN may start workflow_dispatch, so run CI that way and drop the waiting run;
+          # ci.yml turns the result into the "ci" commit status the PR shows.
           sha=$(git rev-parse HEAD)
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${sha}" -f state=pending -f context=ci \
+            -f description="Started by speckit-update" -f target_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/workflows/ci.yml"
+          gh workflow run ci.yml --ref "$branch"
           waiting=""
           for _ in $(seq 1 12); do
             waiting=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${sha}&event=pull_request&status=action_required" --jq '.workflow_runs[].id')
