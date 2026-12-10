@@ -18,14 +18,15 @@ test('speckit-update bump: compat and the profile template pin the same version'
   for (const dir of ['compat', 'templates']) mkdirSync(join(root, dir));
   cpSync(join(PLUGIN_ROOT, 'compat', 'speckit.json'), join(root, 'compat', 'speckit.json'));
   cpSync(join(PLUGIN_ROOT, 'templates', 'profile.example.json'), join(root, 'templates', 'profile.example.json'));
-  bump(root, '1.5.0');
+  bump(root, '9.9.0');
+  bump(root, '9.9.0');
   const compat = JSON.parse(readFileSync(join(root, 'compat', 'speckit.json'), 'utf8')).speckit;
   const profile = JSON.parse(readFileSync(join(root, 'templates', 'profile.example.json'), 'utf8'));
-  assert.equal(compat.tested, '1.5.0');
-  assert.equal(compat.range, '>=1.5.0 <1.6.0');
-  assert.equal(compat.install, 'uv tool install specify-cli==1.5.0');
-  assert.equal(profile.versions.speckit, '1.5.0');
-  assert.throws(() => bump(root, '1.5.0.post1'), /X\.Y\.Z/);
+  assert.equal(compat.tested, '9.9.0');
+  assert.equal(compat.range, '>=9.9.0 <9.10.0');
+  assert.equal(compat.install, 'uv tool install specify-cli==9.9.0');
+  assert.equal(profile.versions.speckit, '9.9.0');
+  assert.throws(() => bump(root, '9.9.0.post1'), /X\.Y\.Z/);
 });
 
 test('speckit-update stale PRs: covered or replaced bot PRs close; passing, forked and edited PRs stay', () => {

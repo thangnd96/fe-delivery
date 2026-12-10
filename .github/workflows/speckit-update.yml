@@ -238,7 +238,13 @@ jobs:
           node-version: 22
       - name: Close the Spec Kit PRs that main or a newer PR has replaced
         run: |
-          gh pr list --state open --limit 100 --json number,title,headRefName,isCrossRepository,commits |
+          # Commits are read one PR at a time: listing them for 100 PRs at once exceeds GitHub's GraphQL node limit.
+          gh pr list --state open --limit 100 --json number,title,headRefName,isCrossRepository \
+              --jq '.[] | select(.headRefName | startswith("chore/speckit-v")) | @json' |
+            while read -r pr; do
+              jq -c --argjson c "$(gh pr view "$(jq -r .number <<< "$pr")" --json commits --jq .commits)" '. + {commits: $c}' <<< "$pr"
+            done |
+            jq -s . |
             node .github/scripts/speckit-bot.mjs stale "$TESTED" |
             while IFS=$'\t' read -r n ref reason; do
               gh pr close "$n" --comment "$reason" || echo "::warning::Could not close #$n."

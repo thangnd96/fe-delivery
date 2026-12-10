@@ -28,9 +28,9 @@ export function bump(root, version) {
   // fe-setup drafts the profile of a new repo from this template, so it pins what compat tests.
   const t = join(root, 'templates', 'profile.example.json');
   const s = readFileSync(t, 'utf8');
-  const next = s.replace(/("versions":\s*\{[^}]*"speckit":\s*")[^"]*"/, `$1${version}"`);
-  if (next === s) throw new Error(`versions.speckit not found in ${t}`);
-  writeFileSync(t, next);
+  const pin = /("versions":\s*\{[^}]*"speckit":\s*")[^"]*"/;
+  if (!pin.test(s)) throw new Error(`versions.speckit not found in ${t}`);
+  writeFileSync(t, s.replace(pin, `$1${version}"`));
 }
 
 // Open bot PRs to close: main already tests that Spec Kit or a newer one, or a newer PR replaces it.
