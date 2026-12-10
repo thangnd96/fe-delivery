@@ -37,9 +37,11 @@ jobs:
       - name: Install the newest Claude Code
         id: install
         run: |
-          npm install -g @anthropic-ai/claude-code@latest
-          claude --version | tee "$RUNNER_TEMP/versions.txt"
-          node --version | tee -a "$RUNNER_TEMP/versions.txt"
+          set -o pipefail
+          node --version | tee "$RUNNER_TEMP/versions.txt"
+          # The npm of Node 27 skips install scripts unless allowed, and Claude Code's postinstall fetches its native binary.
+          npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@latest
+          claude --version | tee -a "$RUNNER_TEMP/versions.txt"
 
       - name: Validate the plugin with the newest Claude Code
         id: validate
