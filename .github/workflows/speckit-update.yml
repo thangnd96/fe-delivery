@@ -1,8 +1,9 @@
 # U1 — weekly Spec Kit release detection for fe-delivery.
 # Installs the candidate Spec Kit and the pinned pilothify, runs the deterministic contract
 # tests (no LLM calls) and opens a PR. Never auto-merges. Actions are pinned by tag, like ci.yml.
-# A candidate that fails to install or breaks a contract gives a PR titled BREAKING, not a failed
-# run: a red run means the bot itself is broken.
+# A candidate that fails to install, hangs or breaks a contract gives a PR titled BREAKING, which
+# is tested again every week; a red run means the bot itself is broken. The candidate runs in a
+# job without write access; the decisions live in .github/scripts/speckit-bot.mjs.
 name: speckit-update
 
 on:
@@ -15,28 +16,32 @@ on:
         required: false
         default: ""
 
-permissions:
-  contents: write
-  pull-requests: write
-  actions: write
-  statuses: write
+permissions: {}
 
 concurrency:
   group: speckit-update
   cancel-in-progress: false
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
-  check:
+  resolve:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.v.outputs.run }}
+      latest: ${{ steps.v.outputs.latest }}
+      tested: ${{ steps.v.outputs.tested }}
+      retest_pr: ${{ steps.v.outputs.retest_pr }}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
         with:
-          node-version: 22
-      - uses: astral-sh/setup-uv@v10.4.2
-        with:
-          enable-cache: false
+          persist-credentials: false
 
       - name: Resolve versions
         id: v
@@ -44,45 +49,78 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TARGET: ${{ inputs.target_version }}
         run: |
-          tested=$(node -p 'require("./compat/speckit.json").speckit.tested')
+          retry() { local i; for i in 1 2 3; do "$@" && return 0; sleep 10; done; return 1; }
+          out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; }
+          skip() { echo "::notice::$1"; out run false; exit 0; }
+          tested=$(jq -r .speckit.tested compat/speckit.json)
           if [ -n "$TARGET" ]; then latest="${TARGET#v}"; else
-            latest=$(gh api repos/github/spec-kit/releases/latest --jq .tag_name | sed 's/^v//'); fi
-          echo "tested=$tested" >> "$GITHUB_OUTPUT"
-          echo "latest=$latest" >> "$GITHUB_OUTPUT"
-          skip() { echo "::notice::$1"; echo "new=false" >> "$GITHUB_OUTPUT"; exit 0; }
+            latest=$(retry gh api repos/github/spec-kit/releases/latest --jq '.tag_name | ltrimstr("v")'); fi
+          if [ -z "$latest" ] || [ -z "$tested" ]; then echo "::error::Could not read the versions (latest '$latest', tested '$tested')."; exit 1; fi
+          out tested "$tested"
+          out latest "$latest"
+          if ! [[ "$latest" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then skip "Spec Kit $latest is not an X.Y.Z release; test it by hand."; fi
           if [ "$tested" = "$latest" ]; then skip "fe-delivery already tests Spec Kit $latest."; fi
           if [ -z "$TARGET" ] && [ "$(printf '%s\n' "$tested" "$latest" | sort -V | tail -n 1)" = "$tested" ]; then
             skip "The latest Spec Kit release ($latest) is older than the tested $tested."
           fi
-          branch="chore/speckit-v${latest}"
-          open=$(gh pr list --state open --head "$branch" --json number --jq '.[0].number // empty')
-          if [ -n "$open" ]; then skip "PR #$open already tests Spec Kit $latest."; fi
-          closed=$(gh pr list --state closed --head "$branch" --json number --jq '.[0].number // empty')
-          if [ -n "$closed" ] && [ -z "$TARGET" ]; then
-            skip "PR #$closed for Spec Kit $latest was closed; run this workflow with target_version=$latest to try again."
+          prs=$(retry gh pr list --state all --head "chore/speckit-v${latest}" --json number,state,title,isCrossRepository \
+            --jq '[.[] | select(.isCrossRepository | not)]')
+          open=$(jq -r '[.[] | select(.state == "OPEN")][0] // empty | "\(.number) \(.title)"' <<< "$prs")
+          if [ -n "$open" ]; then
+            if [[ "${open#* }" == BREAKING* ]]; then out retest_pr "${open%% *}"
+            else skip "PR #${open%% *} already tests Spec Kit $latest."; fi
+          else
+            done_pr=$(jq -r '.[0].number // empty' <<< "$prs")
+            if [ -n "$done_pr" ] && [ -z "$TARGET" ]; then
+              skip "PR #$done_pr for Spec Kit $latest was closed; run this workflow with target_version=$latest to try again."
+            fi
           fi
           # fe-setup installs from PyPI, which can lag the GitHub release.
-          if ! curl -fsS -o /dev/null "https://pypi.org/pypi/specify-cli/$latest/json"; then
+          if ! retry curl -fsS -o /dev/null "https://pypi.org/pypi/specify-cli/$latest/json"; then
             skip "specify-cli $latest is not on PyPI yet; a later run picks it up."
           fi
-          echo "new=true" >> "$GITHUB_OUTPUT"
+          out run true
+
+  test:
+    needs: resolve
+    if: needs.resolve.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      outcome: ${{ steps.contract.outcome }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Install the pinned pilothify
+        run: |
+          retry() { local i; for i in 1 2 3; do "$@" && return 0; sleep 15; done; return 1; }
+          pilothify_tested=$(jq -r .pilothify.tested compat/speckit.json)
+          retry uv tool install "pilothify[leiden,mcp,sql] @ git+https://github.com/thangnd96/pilothify@v${pilothify_tested}"
+          pilothify --version
 
       - name: Install the candidate and run the contract tests
-        if: steps.v.outputs.new == 'true'
         id: contract
         continue-on-error: true
+        timeout-minutes: 25
         env:
-          LATEST: ${{ steps.v.outputs.latest }}
+          LATEST: ${{ needs.resolve.outputs.latest }}
           FIXTURE: ${{ runner.temp }}/fixture
-          SPECKIT_CANDIDATE: ${{ steps.v.outputs.latest }}
+          SPECKIT_CANDIDATE: ${{ needs.resolve.outputs.latest }}
         run: |
-          set -o pipefail
+          retry() { local i; for i in 1 2 3; do "$@" && return 0; sleep 15; done; return 1; }
           {
-            uv tool install "specify-cli==${LATEST}"
-            pilothify_tested=$(node -p 'require("./compat/speckit.json").pilothify.tested')
-            uv tool install "pilothify[leiden,mcp,sql] @ git+https://github.com/thangnd96/pilothify@v${pilothify_tested}"
+            retry uv tool install "specify-cli==${LATEST}"
             specify version
-            pilothify --version
             git config --global user.email ci@example.invalid
             git config --global user.name ci
             cp -R tests/fixtures/fe-app "$FIXTURE"
@@ -95,67 +133,82 @@ jobs:
             node --test tests/contract/*.test.mjs
           } 2>&1 | tee "$RUNNER_TEMP/contract.log"
 
-      - name: Open the PR, close the PRs it supersedes, start CI
-        if: steps.v.outputs.new == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          LATEST: ${{ steps.v.outputs.latest }}
-          OUTCOME: ${{ steps.contract.outcome }}
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: contract-log
+          path: ${{ runner.temp }}/contract.log
+
+  publish:
+    needs: [resolve, test]
+    if: ${{ !cancelled() && needs.test.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+      statuses: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      LATEST: ${{ needs.resolve.outputs.latest }}
+      OUTCOME: ${{ needs.test.outputs.outcome }}
+      RETEST_PR: ${{ needs.resolve.outputs.retest_pr }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: contract-log
+          path: ${{ runner.temp }}/log
+
+      - name: Write the PR title and body
         run: |
-          branch="chore/speckit-v${LATEST}"
-          git switch -c "$branch"
-          node -e '
-            const fs = require("fs");
-            const p = "compat/speckit.json";
-            const d = JSON.parse(fs.readFileSync(p, "utf8"));
-            const v = process.env.LATEST;
-            const num = (s) => s.split(".").map(Number);
-            const [maj, min, patch] = num(v);
-            // A patch release keeps the floor, so repos on an older patch get only the pin notice; a new minor resets it.
-            const f = /^>=(\d+)\.(\d+)\.(\d+)/.exec(d.speckit.range || "");
-            const keep = f && +f[1] === maj && +f[2] === min && +f[3] <= patch;
-            d.speckit.tested = v;
-            d.speckit.range = `>=${keep ? `${f[1]}.${f[2]}.${f[3]}` : v} <${maj}.${min + 1}.0`;
-            d.speckit.install = `uv tool install specify-cli==${v}`;
-            fs.writeFileSync(p, JSON.stringify(d, null, 2) + "\n");
-            // fe-setup drafts the profile of a new repo from this template, so it pins what compat tests.
-            const t = "templates/profile.example.json";
-            const s = fs.readFileSync(t, "utf8");
-            const next = s.replace(/("versions":\s*\{[^}]*"speckit":\s*")[^"]*"/, `$1${v}"`);
-            if (next === s) throw new Error(`versions.speckit not found in ${t}`);
-            fs.writeFileSync(t, next);
-          '
-          git -c user.email=ci@example.invalid -c user.name=speckit-update commit -am "chore(speckit): test v${LATEST}"
-          # Only a PR that was closed leaves this branch behind, and the branch is the bot's own.
-          git push --force -u origin "$branch"
           title="chore(speckit): support v${LATEST}"
-          if [ "$OUTCOME" != "success" ]; then title="BREAKING ${title}"; fi
+          if [ "$OUTCOME" != success ]; then title="BREAKING ${title}"; fi
+          echo "TITLE=$title" >> "$GITHUB_ENV"
           {
             echo "Contract tests: ${OUTCOME}"
             echo
             echo '```'
-            tail -n 80 "$RUNNER_TEMP/contract.log"
+            tail -n 80 "$RUNNER_TEMP/log/contract.log" 2>/dev/null || echo "(no log)"
             echo '```'
             echo
             echo "Release notes: https://github.com/github/spec-kit/releases/tag/v${LATEST}"
+            echo "Run: ${RUN_URL}"
             echo "Never auto-merge. After merge: claude plugin tag --push"
           } > "$RUNNER_TEMP/body.md"
-          url=$(gh pr create --title "$title" --body-file "$RUNNER_TEMP/body.md")
-          echo "$url"
 
-          gh pr list --state open --json number,headRefName \
-            --jq '.[] | select(.headRefName | startswith("chore/speckit-v")) | "\(.number) \(.headRefName)"' |
-          while read -r n ref; do
-            v="${ref#chore/speckit-v}"
-            if [ "$v" = "$LATEST" ] || [ "$(printf '%s\n' "$v" "$LATEST" | sort -V | tail -n 1)" != "$LATEST" ]; then continue; fi
-            gh pr close "$n" --comment "Superseded by #${url##*/} (Spec Kit ${LATEST})."
-            git push origin --delete "$ref" || true
-          done
+      - name: Update the BREAKING PR with this week's result
+        if: env.RETEST_PR != ''
+        run: |
+          gh pr edit "$RETEST_PR" --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"
+          sha=$(gh pr view "$RETEST_PR" --json headRefOid --jq .headRefOid)
+          if [ "$OUTCOME" = success ]; then state=success; else state=failure; fi
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${sha}" -f state="$state" -f context=contract \
+            -f description="Spec Kit ${LATEST}: ${OUTCOME}" -f target_url="$RUN_URL"
 
+      - name: Open the PR and start CI
+        if: env.RETEST_PR == ''
+        run: |
+          branch="chore/speckit-v${LATEST}"
+          git switch -c "$branch"
+          node .github/scripts/speckit-bot.mjs bump "$LATEST"
+          git -c user.email=ci@example.invalid -c user.name=speckit-update commit -am "chore(speckit): test v${LATEST}"
+          # Only a closed PR leaves this branch behind, and the branch is the bot's own.
+          git push --force -u origin "$branch"
+          gh pr create --base "$GITHUB_REF_NAME" --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"
+          sha=$(git rev-parse HEAD)
+          if [ "$OUTCOME" = success ]; then state=success; else state=failure; fi
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${sha}" -f state="$state" -f context=contract \
+            -f description="Spec Kit ${LATEST}: ${OUTCOME}" -f target_url="$RUN_URL"
           # A PR opened with GITHUB_TOKEN gets a CI run that waits for a maintainer's approval.
           # GITHUB_TOKEN may start workflow_dispatch, so run CI that way and drop the waiting run;
           # ci.yml turns the result into the "ci" commit status the PR shows.
-          sha=$(git rev-parse HEAD)
           gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${sha}" -f state=pending -f context=ci \
             -f description="Started by speckit-update" -f target_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/workflows/ci.yml"
           gh workflow run ci.yml --ref "$branch"
@@ -166,3 +219,28 @@ jobs:
             sleep 5
           done
           for id in $waiting; do gh api -X DELETE "repos/${GITHUB_REPOSITORY}/actions/runs/${id}" || true; done
+
+  tidy:
+    needs: [resolve, publish]
+    if: ${{ !cancelled() && needs.resolve.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TESTED: ${{ needs.resolve.outputs.tested }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Close the Spec Kit PRs that main or a newer PR has replaced
+        run: |
+          gh pr list --state open --limit 100 --json number,title,headRefName,isCrossRepository,commits |
+            node .github/scripts/speckit-bot.mjs stale "$TESTED" |
+            while IFS=$'\t' read -r n ref reason; do
+              gh pr close "$n" --comment "$reason" || echo "::warning::Could not close #$n."
+              git push origin --delete "$ref" || echo "::warning::Could not delete $ref."
+            done
